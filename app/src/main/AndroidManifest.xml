@@ -8,7 +8,7 @@
     <!-- Install langsung update APK dari dalam aplikasi -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Simpan assets di /sdcard/FihaQuran (folder publik, tetap ada walau uninstall) -->
+    <!-- Simpan assets di /sdcard/FihaQuranTest (folder publik, tetap ada walau uninstall) -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
@@ -24,7 +24,7 @@
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="FihaQuran"
+        android:label="FihaQuran Test"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">

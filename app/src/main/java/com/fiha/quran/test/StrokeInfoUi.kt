@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable

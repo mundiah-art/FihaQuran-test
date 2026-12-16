@@ -48,19 +48,19 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: >
           gradle --no-daemon assembleRelease
-          -PassetsUrl=https://github.com/${{ github.repository }}/releases/download/quran-assets/quran-pages.zip
+          -PassetsUrl=https://github.com/mundiah-art/FihaQuran/releases/download/quran-assets/quran-pages.zip
           -PversionCode=${{ github.run_number }}
 
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/FihaQuran-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/FihaQuran-Test-${{ github.run_number }}.apk"
           ls -la dist
           echo "### Ukuran APK: $(du -h dist/*.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FihaQuran-apk
+          name: FihaQuran-Test-apk
           path: dist/*.apk
 
       - name: Publish ke Release (hanya saat push tag v*)

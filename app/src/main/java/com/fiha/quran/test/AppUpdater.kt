@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.content.Context
 import android.content.Intent
@@ -18,12 +18,12 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 /**
- * Mengecek pembaruan aplikasi dari GitHub Releases (mundiah-art/FihaQuran),
+ * Mengecek pembaruan aplikasi dari GitHub Releases (mundiah-art/FihaQuran-test),
  * menampilkan Changelog, mengunduh file APK terbaru, dan langsung memicu instalasi di dalam aplikasi.
  */
 object AppUpdater {
 
-    private const val RELEASES_API = "https://api.github.com/repos/mundiah-art/FihaQuran/releases"
+    private const val RELEASES_API = "https://api.github.com/repos/mundiah-art/FihaQuran-test/releases"
 
     data class ReleaseInfo(
         val tagName: String,

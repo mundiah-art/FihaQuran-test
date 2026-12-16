@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue

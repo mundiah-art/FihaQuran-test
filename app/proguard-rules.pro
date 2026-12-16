@@ -1,7 +1,7 @@
 # Pertahankan nama class, method, dan baris kode aplikasi agar tidak dicurigai sebagai malware obfuscated oleh Google Play Protect
 -dontobfuscate
 -keepattributes SourceFile,LineNumberTable
--keep class com.fiha.quran.** { *; }
+-keep class com.fiha.quran.test.** { *; }
 
 # Hapus pemeriksaan null-parameter Kotlin agar dex lebih kecil.
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

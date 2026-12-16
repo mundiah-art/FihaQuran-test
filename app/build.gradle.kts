@@ -62,15 +62,15 @@ val keystoreFile: String? = System.getenv("KEYSTORE_FILE")
 val persistentRepoKeystore = file("signing/fiha-release.jks")
 
 android {
-    namespace = "com.fiha.quran"
+    namespace = "com.fiha.quran.test"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.fiha.quran"
+        applicationId = "com.fiha.quran.test"
         minSdk = 24
         targetSdk = 34
         versionCode = ciVersionCode
-        versionName = "1.8.0"
+        versionName = "1.8.0-test"
         buildConfigField("String", "ASSETS_URL", "\"$assetsUrl\"")
     }
 

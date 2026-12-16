@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,8 +10,8 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import com.fiha.quran.ui.theme.FihaQuranTheme
-import com.fiha.quran.ui.theme.applyFihaEdgeToEdge
+import com.fiha.quran.test.ui.theme.FihaQuranTheme
+import com.fiha.quran.test.ui.theme.applyFihaEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut

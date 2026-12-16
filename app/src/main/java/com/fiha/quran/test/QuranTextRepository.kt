@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers

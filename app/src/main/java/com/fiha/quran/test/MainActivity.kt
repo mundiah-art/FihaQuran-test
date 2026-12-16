@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.Manifest
 import android.content.Intent
@@ -107,8 +107,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
-import com.fiha.quran.ui.theme.FihaQuranTheme
-import com.fiha.quran.ui.theme.applyFihaEdgeToEdge
+import com.fiha.quran.test.ui.theme.FihaQuranTheme
+import com.fiha.quran.test.ui.theme.applyFihaEdgeToEdge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -772,7 +772,7 @@ fun AppUpdateDialog(
                                 color = QuranColors.PrimaryAccent
                             )
                             Text(
-                                text = "Menghubungi GitHub Release mundiah-art/FihaQuran…",
+                                text = "Menghubungi GitHub Release mundiah-art/FihaQuran-test…",
                                 fontSize = 14.sp,
                                 color = QuranColors.TextSecondary
                             )
@@ -1586,7 +1586,7 @@ private fun AssetSetupBanner(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Izin Penyimpanan (/sdcard/FihaQuran)",
+                            text = "Izin Penyimpanan (/sdcard/FihaQuranTest)",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = QuranColors.TextPrimary
@@ -1665,7 +1665,7 @@ private fun AssetSetupBanner(
                             val subtitle = if (downloadState.phase == AssetDownloader.Phase.ERROR) {
                                 "Gagal: ${downloadState.message}"
                             } else {
-                                "Unduh 604 halaman (~58 MB) ke /sdcard/FihaQuran/pages"
+                                "Unduh 604 halaman (~58 MB) ke /sdcard/FihaQuranTest/pages"
                             }
                             Text(
                                 text = subtitle,

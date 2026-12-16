@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.Manifest
 import android.content.Intent
@@ -12,8 +12,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
-import com.fiha.quran.ui.theme.FihaQuranTheme
-import com.fiha.quran.ui.theme.applyFihaEdgeToEdge
+import com.fiha.quran.test.ui.theme.FihaQuranTheme
+import com.fiha.quran.test.ui.theme.applyFihaEdgeToEdge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -1059,7 +1059,7 @@ private fun MushafLayoutSelectorSection(
                 )
                 Text(
                     text = if (isV2PackageComplete) {
-                        "Seluruh 604 halaman Mushaf Madinah 1421H sudah tersimpan offline di /sdcard/FihaQuran/v2_1421h/pages. Anda bebas memilih V2 1421H Madani kapan saja."
+                        "Seluruh 604 halaman Mushaf Madinah 1421H sudah tersimpan offline di /sdcard/FihaQuranTest/v2_1421h/pages. Anda bebas memilih V2 1421H Madani kapan saja."
                     } else {
                         "Untuk memilih tipe halaman V2 1421H Madani, Anda harus mengunduh paket lengkap 604 halaman (~50 MB) terlebih dahulu. Setelah unduhan selesai, V2 1421H Madani akan otomatis diaktifkan."
                     },

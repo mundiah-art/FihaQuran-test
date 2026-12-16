@@ -1,4 +1,4 @@
-package com.fiha.quran
+package com.fiha.quran.test
 
 import android.Manifest
 import android.content.Context
@@ -8,17 +8,17 @@ import android.os.Environment
 import java.io.File
 import java.util.Locale
 
-/** Lokasi assets: /sdcard/FihaQuran/pages/page001.png ... page604.png */
+/** Lokasi assets: /sdcard/FihaQuranTest/pages/page001.png ... page604.png */
 object Storage {
 
     @Suppress("DEPRECATION")
     val root: File
-        get() = File(Environment.getExternalStorageDirectory(), "FihaQuran")
+        get() = File(Environment.getExternalStorageDirectory(), "FihaQuranTest")
 
     val pagesDir: File
         get() = File(root, "pages")
 
-    /** Direktori cache gambar/font untuk Mushaf KFGQPC V2 (1421H Madani): `/sdcard/FihaQuran/v2_1421h` */
+    /** Direktori cache gambar/font untuk Mushaf KFGQPC V2 (1421H Madani): `/sdcard/FihaQuranTest/v2_1421h` */
     val v2RootDir: File
         get() = File(root, "v2_1421h")
 

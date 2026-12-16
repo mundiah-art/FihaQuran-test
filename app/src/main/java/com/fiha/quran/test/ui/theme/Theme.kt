@@ -1,4 +1,4 @@
-package com.fiha.quran.ui.theme
+package com.fiha.quran.test.ui.theme
 
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
@@ -17,7 +17,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fiha.quran.QuranColors
+import com.fiha.quran.test.QuranColors
 
 private val FihaLightColorScheme = lightColorScheme(
     primary = Color(0xFF1565C0),
