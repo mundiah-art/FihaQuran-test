@@ -52,11 +52,21 @@ object MutashabihatEngine {
 
     class CandidateWord(val text: String, val matched: Boolean)
 
+    data class KisaiReference(
+        val bookAr: String,
+        val authorAr: String,
+        val bookId: String,
+        val page: Int,
+        val phraseAr: String,
+        val explanationAr: String
+    )
+
     class Match(
         val verse: VerseEntry,
         val score: Float,
         val isCuratedHuffaz: Boolean,
-        val words: List<CandidateWord>
+        val words: List<CandidateWord>,
+        val kisaiReferences: List<KisaiReference> = emptyList()
     )
 
     class Result(
@@ -80,6 +90,10 @@ object MutashabihatEngine {
     /** Peta dari verseKey ("2:2") -> daftar verseKey pasangannya menurut dataset Waqar144/Qari Idrees Al-Asim. */
     @Volatile
     private var curatedMap: Map<String, Set<String>>? = null
+
+    /** Peta dari verseKey -> (targetVerseKey -> daftar rujukan kitab al-Kisa'i). */
+    @Volatile
+    private var kisaiMap: Map<String, Map<String, List<KisaiReference>>>? = null
 
     private val surahAyahOffsets: IntArray by lazy {
         val offsets = IntArray(QuranData.SURAHS.size)
@@ -148,6 +162,61 @@ object MutashabihatEngine {
         } catch (_: Throwable) {
         }
         curatedMap = map
+        return map
+    }
+
+    @Synchronized
+    private fun ensureKisaiMap(context: Context?): Map<String, Map<String, List<KisaiReference>>> {
+        kisaiMap?.let { return it }
+        if (context == null) return emptyMap()
+        val parsed = try {
+            val jsonText = context.assets.open("mutashabiha_kisai.json").bufferedReader().use { it.readText() }
+            parseKisaiJson(jsonText)
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+        kisaiMap = parsed
+        return parsed
+    }
+
+    internal fun parseKisaiJson(jsonText: String): Map<String, Map<String, List<KisaiReference>>> {
+        val map = HashMap<String, HashMap<String, MutableList<KisaiReference>>>()
+        val arr = JSONArray(jsonText)
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val srcObj = item.optJSONObject("src") ?: continue
+            val srcKeys = extractAyahKeys(srcObj.opt("ayah"))
+            val mutsArr = item.optJSONArray("muts") ?: continue
+            val targetKeys = mutableListOf<String>()
+            for (j in 0 until mutsArr.length()) {
+                val mutObj = mutsArr.optJSONObject(j) ?: continue
+                targetKeys.addAll(extractAyahKeys(mutObj.opt("ayah")))
+            }
+            val sourceObj = item.optJSONObject("source")
+            val ref = KisaiReference(
+                bookAr = sourceObj?.optString("book_ar", "مشتبهات القرآن").orEmpty().ifBlank { "مشتبهات القرآن" },
+                authorAr = sourceObj?.optString("author_ar", "الكسائي").orEmpty().ifBlank { "الكسائي" },
+                bookId = sourceObj?.optString("book_id", "Fiha Maktabah Digital 29986").orEmpty(),
+                page = sourceObj?.optInt("page", 0) ?: 0,
+                phraseAr = item.optString("phrase_ar", ""),
+                explanationAr = item.optString("explanation_ar", "")
+            )
+            // Relasi dua arah (bidirectional): src <-> target
+            for (sk in srcKeys) {
+                for (tk in targetKeys) {
+                    if (tk != sk) {
+                        val fwd = map.getOrPut(sk) { HashMap() }.getOrPut(tk) { ArrayList() }
+                        if (fwd.none { it.page == ref.page && it.explanationAr == ref.explanationAr }) {
+                            fwd.add(ref)
+                        }
+                        val rev = map.getOrPut(tk) { HashMap() }.getOrPut(sk) { ArrayList() }
+                        if (rev.none { it.page == ref.page && it.explanationAr == ref.explanationAr }) {
+                            rev.add(ref)
+                        }
+                    }
+                }
+            }
+        }
         return map
     }
 
@@ -283,14 +352,23 @@ object MutashabihatEngine {
         val minRequiredMatch = min(2, m)
         val selfSet = selectedKeys.toSet()
 
-        // 1. Cek pasangan dari Rujukan Kitab Huffaz (Waqar144 / Qari Idrees Al-Asim):
-        //    PENTING: Hanya tampilkan Rujukan Huffaz jika ayat rujukan tersebut MEMANG memiliki kemiripan
-        //    dengan frasa yang sedang Anda coret (`qTokens`), dan HANYA sorot merah kata-kata yang cocok
-        //    dengan `qTokens` (jangan pernah menyorot kata lain di luar frasa yang dicoret!).
+        // 1. Cek pasangan dari Rujukan Kitab Huffaz (Waqar144 / Qari Idrees Al-Asim)
+        //    dan kitab klasik al-Kisa'i (mutashabiha_kisai.json), digabung tanpa duplikasi:
         val curated = ensureCuratedMap(context)
+        val kisai = ensureKisaiMap(context)
         val curatedTargetKeys = LinkedHashSet<String>()
+        val kisaiRefsByTarget = HashMap<String, MutableList<KisaiReference>>()
         for (sk in selectedKeys) {
             curated[sk]?.let { curatedTargetKeys.addAll(it) }
+            kisai[sk]?.forEach { (tk, refs) ->
+                curatedTargetKeys.add(tk)
+                val dest = kisaiRefsByTarget.getOrPut(tk) { ArrayList() }
+                for (r in refs) {
+                    if (dest.none { it.page == r.page && it.explanationAr == r.explanationAr }) {
+                        dest.add(r)
+                    }
+                }
+            }
         }
         curatedTargetKeys.removeAll(selfSet)
 
@@ -300,10 +378,12 @@ object MutashabihatEngine {
         for (targetKey in curatedTargetKeys) {
             val vi = idx.byKey[targetKey] ?: continue
             val v = idx.verses[vi]
+            val kisaiRefs = kisaiRefsByTarget[targetKey].orEmpty()
             val matchedIdx = lcsMatchedIndices(qTokens, v.tokens)
             // Jika pengguna mencoret bagian ayat tertentu (bukan seluruh ayat),
             // pastikan rujukan Huffaz tersebut memang mengandung kata yang dicoret!
-            if (!wholeVerse && matchedIdx.size < minRequiredMatch) continue
+            val reqMatch = if (kisaiRefs.isNotEmpty()) 1 else minRequiredMatch
+            if (!wholeVerse && matchedIdx.size < reqMatch) continue
             if (matchedIdx.isEmpty()) continue
 
             val denom = min(qTokens.size, v.tokens.size).coerceAtLeast(1)
@@ -313,7 +393,8 @@ object MutashabihatEngine {
                     verse = v,
                     score = lcsScore,
                     isCuratedHuffaz = true,
-                    words = v.words.mapIndexed { i, w -> CandidateWord(w, i in matchedIdx) }
+                    words = v.words.mapIndexed { i, w -> CandidateWord(w, i in matchedIdx) },
+                    kisaiReferences = kisaiRefs
                 )
             )
             addedKeys.add(v.key)

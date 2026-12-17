@@ -407,6 +407,42 @@ private fun ReadyContent(
                             .padding(top = 6.dp)
                     )
                 }
+                if (match.kisaiReferences.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    match.kisaiReferences.forEachIndexed { refIdx, ref ->
+                        if (refIdx > 0) Spacer(modifier = Modifier.height(6.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Sumber: ${ref.bookAr} — ${ref.authorAr}, hlm. ${ref.page}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                            )
+                            if (ref.explanationAr.isNotBlank()) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    Text(
+                                        text = ref.explanationAr,
+                                        fontFamily = MushafArabicFontFamily,
+                                        fontSize = 16.sp,
+                                        lineHeight = 28.sp,
+                                        color = QuranColors.TextPrimary,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
