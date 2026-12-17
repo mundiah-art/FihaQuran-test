@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.AutoFixNormal
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.LightMode
@@ -237,6 +238,9 @@ private fun ReaderScreen(
     var selectedBrushColor by remember { mutableStateOf(HighlightManager.BrushColor.YELLOW) }
     var highlightVersion by remember { mutableIntStateOf(0) }
     var inspectedStroke by remember { mutableStateOf<HighlightManager.BrushStroke?>(null) }
+    var inspectedVerseKey by remember { mutableStateOf<String?>(null) }
+    var fullMutashabihatMode by remember { mutableStateOf(prefs.fullMutashabihatMode) }
+    var mutashabihatOverlayVersion by remember { mutableIntStateOf(0) }
     var pillAtTop by remember { mutableStateOf(false) }
     var pillDragOffset by remember { mutableStateOf(Offset.Zero) }
 
@@ -323,6 +327,21 @@ private fun ReaderScreen(
         classicGlideVisualPage = currentPage.toFloat()
     }
 
+    // Muat indeks Full Mutasyabihat sekali di latar belakang dan preload span halaman aktif + tetangga
+    LaunchedEffect(fullMutashabihatMode, currentPage) {
+        if (!fullMutashabihatMode) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            MutashabihatEngine.ensureFullMutashabihatIndex(context)
+            val pagesToWarm = intArrayOf(currentPage, currentPage + 1, currentPage - 1)
+            for (p in pagesToWarm) {
+                if (p in 1..QuranData.TOTAL_PAGES && PageMutashabihatOverlay.getCachedSpans(p) == null) {
+                    PageMutashabihatOverlay.computePageSpans(p, context)
+                }
+            }
+        }
+        mutashabihatOverlayVersion++
+    }
+
     val displayPage = if (isScrubbing) {
         scrubTargetPageFloat.roundToInt().coerceIn(1, QuranData.TOTAL_PAGES)
     } else {
@@ -346,7 +365,16 @@ private fun ReaderScreen(
                 selectedBrushColor = selectedBrushColor,
                 highlightVersion = highlightVersion,
                 onHighlightsModified = { highlightVersion++ },
-                onStrokeSelected = { stroke -> inspectedStroke = stroke },
+                onStrokeSelected = { stroke ->
+                    inspectedVerseKey = null
+                    inspectedStroke = stroke
+                },
+                fullMutashabihatMode = fullMutashabihatMode,
+                mutashabihatOverlayVersion = mutashabihatOverlayVersion,
+                onMarkedVerseTapped = { vk ->
+                    inspectedStroke = null
+                    inspectedVerseKey = vk
+                },
                 getCachedBitmap = getCachedBitmap,
                 loadPageBitmap = loadPageBitmap,
                 onPageChanged = { newPage ->
@@ -387,7 +415,16 @@ private fun ReaderScreen(
                         selectedBrushColor = selectedBrushColor,
                         highlightVersion = highlightVersion,
                         onHighlightsModified = { highlightVersion++ },
-                        onStrokeSelected = { stroke -> inspectedStroke = stroke },
+                        onStrokeSelected = { stroke ->
+                            inspectedVerseKey = null
+                            inspectedStroke = stroke
+                        },
+                        fullMutashabihatMode = fullMutashabihatMode,
+                        mutashabihatOverlayVersion = mutashabihatOverlayVersion,
+                        onMarkedVerseTapped = { vk ->
+                            inspectedStroke = null
+                            inspectedVerseKey = vk
+                        },
                         getCachedBitmap = getCachedBitmap,
                         loadPageBitmap = loadPageBitmap,
                         onSingleTap = { showBars = !showBars }
@@ -396,15 +433,18 @@ private fun ReaderScreen(
             }
         }
 
-        // Popup Bottom Sheet Ayat Mirip (Mutasyabihat) & Catatan Groq AI
+        // Popup Bottom Sheet Ayat Mirip (Mutasyabihat) dari stabilo ATAU ketukan ayat Mode Full Mutasyabihat
         val activeInspected = inspectedStroke
-        if (activeInspected != null) {
+        val activeVerseKey = inspectedVerseKey
+        if (activeInspected != null || activeVerseKey != null) {
             StrokeInfoSheet(
                 page = currentPage,
                 stroke = activeInspected,
+                verseKey = activeVerseKey,
                 prefs = prefs,
                 onOpenPage = { targetPage ->
                     inspectedStroke = null
+                    inspectedVerseKey = null
                     currentPage = targetPage
                     prefs.lastPage = targetPage
                     isBookmarked = prefs.isBookmarked(targetPage)
@@ -412,7 +452,10 @@ private fun ReaderScreen(
                         scope.launch { pagerState.scrollToPage(targetPage - 1) }
                     }
                 },
-                onDismiss = { inspectedStroke = null }
+                onDismiss = {
+                    inspectedStroke = null
+                    inspectedVerseKey = null
+                }
             )
         }
 
@@ -424,11 +467,15 @@ private fun ReaderScreen(
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(OverlayBarColor)
                     .statusBarsPadding()
+            ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -526,6 +573,62 @@ private fun ReaderScreen(
                         tint = Color.White
                     )
                 }
+            }
+            // Baris toggle Mode Full Mutasyabihat (ikon + label jelas, tersimpan antar sesi)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            if (fullMutashabihatMode) QuranColors.PrimaryAccent
+                            else Color(0x26FFFFFF)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (fullMutashabihatMode) QuranColors.PrimaryAccent else Color(0x55FFFFFF),
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .clickable {
+                            fullMutashabihatMode = !fullMutashabihatMode
+                            prefs.fullMutashabihatMode = fullMutashabihatMode
+                            if (fullMutashabihatMode && !QuranTextRepository.isComplete()) {
+                                Toast.makeText(
+                                    context,
+                                    "Mode Mutasyabihat aktif. Unduh data teks ayat sekali saja via Stabilo agar penanda tampil.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    if (fullMutashabihatMode) "Mode Full Mutasyabihat aktif — ketuk ayat bertanda untuk melihat pasangan"
+                                    else "Mode Full Mutasyabihat dimatikan",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CompareArrows,
+                        contentDescription = "Mode Full Mutasyabihat",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (fullMutashabihatMode) "Mutasyabihat: Aktif" else "Mutasyabihat",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White
+                    )
+                }
+            }
             }
         }
 
@@ -946,6 +1049,9 @@ private fun MushafPageView(
     highlightVersion: Int,
     onHighlightsModified: () -> Unit,
     onStrokeSelected: (HighlightManager.BrushStroke) -> Unit = {},
+    fullMutashabihatMode: Boolean = false,
+    mutashabihatOverlayVersion: Int = 0,
+    onMarkedVerseTapped: (String) -> Unit = {},
     getCachedBitmap: (Int) -> Bitmap?,
     loadPageBitmap: suspend (Int) -> Bitmap?,
     onSingleTap: () -> Unit
@@ -1000,28 +1106,13 @@ private fun MushafPageView(
     val edgeLinePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val dstRect = remember { Rect() }
 
+    val latestFullMutashabihat by rememberUpdatedState(fullMutashabihatMode)
+    val latestOnMarkedVerseTapped by rememberUpdatedState(onMarkedVerseTapped)
+    val latestOnStrokeSelected by rememberUpdatedState(onStrokeSelected)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .let { mod ->
-                if (!isHighlightMode) {
-                    mod.pointerInput(pageNumber) {
-                        detectTapGestures(
-                            onTap = { onSingleTap() },
-                            onDoubleTap = {
-                                if (scale > 1.05f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2f
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    mod
-                }
-            }
             .let { mod ->
                 if (!isHighlightMode && scale > 1.01f) {
                     mod.pointerInput(pageNumber) {
@@ -1061,6 +1152,45 @@ private fun MushafPageView(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .let { mod ->
+                        if (!isHighlightMode) {
+                            mod.pointerInput(pageNumber, w, h) {
+                                detectTapGestures(
+                                    onTap = { tapPos ->
+                                        val r = computePageRect()
+                                        val nx = if (r.width() > 1) (tapPos.x - r.left) / r.width() else -1f
+                                        val ny = if (r.height() > 1) (tapPos.y - r.top) / r.height() else -1f
+                                        val inBounds = nx in 0f..1f && ny in 0f..1f
+                                        val tappedStroke = if (inBounds) {
+                                            HighlightManager.findStrokeAt(pageNumber, nx, ny)
+                                        } else null
+                                        if (tappedStroke != null) {
+                                            latestOnStrokeSelected(tappedStroke)
+                                        } else {
+                                            val markedVerse = if (latestFullMutashabihat && inBounds) {
+                                                PageMutashabihatOverlay.findMarkedVerseAt(pageNumber, nx, ny)
+                                            } else null
+                                            if (markedVerse != null) {
+                                                latestOnMarkedVerseTapped(markedVerse)
+                                            } else {
+                                                onSingleTap()
+                                            }
+                                        }
+                                    },
+                                    onDoubleTap = {
+                                        if (scale > 1.05f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 2f
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            mod
+                        }
+                    }
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
@@ -1197,6 +1327,19 @@ private fun MushafPageView(
                         textPaint = headerTextPaint,
                         nightMode = nightMode
                     )
+                    if (fullMutashabihatMode && mutashabihatOverlayVersion >= 0) {
+                        val spans = PageMutashabihatOverlay.getCachedSpans(pageNumber)
+                        if (!spans.isNullOrEmpty()) {
+                            PageMutashabihatOverlay.drawMarkers(
+                                canvas = nativeCanvas,
+                                spans = spans,
+                                pageDstRect = dstRect,
+                                paint = highlightPaint,
+                                density = density,
+                                nightMode = nightMode
+                            )
+                        }
+                    }
                     if (allStrokes.isNotEmpty()) {
                         HighlightManager.drawPageHighlights(
                             canvas = nativeCanvas,

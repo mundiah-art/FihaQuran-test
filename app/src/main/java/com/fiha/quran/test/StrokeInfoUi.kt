@@ -1,5 +1,6 @@
 package com.fiha.quran.test
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -38,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
@@ -53,8 +56,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Font khusus Al-Qur'an Rasm Uthmani (Amiri Quran) yang dibundel di dalam APK agar tidak ikut font bawaan HP (HyperOS/dll). */
+/** Font khusus Al-Qur'an Rasm Uthmani (Amiri Quran) yang dibundel di dalam APK agar tidak ikut font bawaan HP. */
 val MushafArabicFontFamily = FontFamily(Font(R.font.mushaf_arabic))
+
+private const val INITIAL_VISIBLE_CARDS = 5
 
 private sealed interface InfoState {
     data object Checking : InfoState
@@ -75,7 +80,7 @@ private fun verseLabel(key: String): String {
 }
 
 /**
- * Menyimpan catatan hafalan pribadi per coretan stabilo di `/sdcard/FihaQuran/notes/stroke_<id>.txt`.
+ * Menyimpan catatan hafalan pribadi per coretan stabilo di `/sdcard/FihaQuranTest/notes/stroke_<id>.txt`.
  */
 object StrokeNoteStore {
     private val notesDir: File
@@ -104,15 +109,17 @@ object StrokeNoteStore {
 
 /**
  * Popup "Ayat Mirip (Mutasyabihat)":
- * - Menampilkan lafaz ayat yang distabilo dengan font khusus Mushaf (Amiri Quran).
- * - Menampilkan pasangan ayat mutasyabihat yang tercatat di Rujukan Huffaz dan kitab-kitab rujukan.
- * - Kata-kata yang sama antarayat disorot merah tebal sebagai bantu baca.
+ * - Dapat dibuka dari coretan stabilo ([stroke]) maupun langsung dari ketukan ayat pada
+ *   Mode Full Mutasyabihat ([verseKey]).
+ * - Menampilkan pasangan ayat mutasyabihat yang tercatat di 9 kitab rujukan & Rujukan Huffaz
+ *   dengan satu warna aksen, latar netral mengikuti tema terang/gelap, dan font Arab bundel aplikasi.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StrokeInfoSheet(
     page: Int,
-    stroke: HighlightManager.BrushStroke,
+    stroke: HighlightManager.BrushStroke? = null,
+    verseKey: String? = null,
     prefs: Prefs,
     onOpenPage: (Int) -> Unit,
     onDismiss: () -> Unit
@@ -122,7 +129,8 @@ fun StrokeInfoSheet(
     var state by remember { mutableStateOf<InfoState>(InfoState.Checking) }
     var retry by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(stroke.id, retry) {
+    val triggerKey: Any = stroke?.id ?: verseKey ?: page
+    LaunchedEffect(triggerKey, retry) {
         val ready = withContext(Dispatchers.IO) { QuranTextRepository.isComplete() }
         if (!ready) {
             state = InfoState.NeedText(withContext(Dispatchers.IO) { QuranTextRepository.availableCount() })
@@ -131,7 +139,13 @@ fun StrokeInfoSheet(
         state = InfoState.Analyzing
         var err: String? = null
         val result = try {
-            withContext(Dispatchers.Default) { MutashabihatEngine.analyze(page, stroke, context) }
+            withContext(Dispatchers.Default) {
+                when {
+                    stroke != null -> MutashabihatEngine.analyze(page, stroke, context)
+                    verseKey != null -> MutashabihatEngine.analyzeVerse(verseKey, context)
+                    else -> null
+                }
+            }
         } catch (e: Throwable) {
             err = e.message ?: e.javaClass.simpleName
             null
@@ -175,13 +189,13 @@ fun StrokeInfoSheet(
                             color = QuranColors.PrimaryAccent
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("Mencari kemiripan ayat…", fontSize = 14.sp, color = QuranColors.TextSecondary)
+                        Text("Memuat rujukan mutasyabihat…", fontSize = 14.sp, color = QuranColors.TextSecondary)
                     }
                 }
 
                 is InfoState.NeedText -> {
                     Text(
-                        text = "Untuk mendeteksi kalimat ayat yang distabilo dan mencari kemiripannya di seluruh Al-Qur'an (secara offline), " +
+                        text = "Untuk mendeteksi kalimat ayat dan menampilkan pasangan mutasyabihatnya secara offline, " +
                             "unduh data teks 604 halaman sekali saja (~2 MB) ke:\n${QuranTextRepository.textDir.absolutePath}\n\n" +
                             "Tersedia: ${s.have} / ${QuranData.TOTAL_PAGES} halaman.",
                         fontSize = 14.sp,
@@ -196,6 +210,7 @@ fun StrokeInfoSheet(
                                     state = InfoState.Downloading(d, t)
                                 }
                                 MutashabihatEngine.invalidate()
+                                PageMutashabihatOverlay.invalidate()
                                 if (failed > 0) {
                                     state = InfoState.Failed(
                                         "$failed halaman gagal diunduh. Periksa koneksi internet lalu tekan Coba Lagi."
@@ -206,7 +221,7 @@ fun StrokeInfoSheet(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = QuranColors.PrimaryAccent),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Unduh Data Teks Al-Qur'an (Sekali Saja)")
@@ -233,14 +248,14 @@ fun StrokeInfoSheet(
                     Button(
                         onClick = { retry++ },
                         colors = ButtonDefaults.buttonColors(containerColor = QuranColors.PrimaryAccent),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Coba Lagi")
                     }
                 }
 
                 is InfoState.Ready -> ReadyContent(
-                    strokeId = stroke.id,
+                    strokeId = stroke?.id,
                     result = s.result,
                     onOpenPage = onOpenPage
                 )
@@ -251,77 +266,74 @@ fun StrokeInfoSheet(
 
 @Composable
 private fun ReadyContent(
-    strokeId: Long,
+    strokeId: Long?,
     result: MutashabihatEngine.Result,
     onOpenPage: (Int) -> Unit
 ) {
-    var personalNote by remember(strokeId) { mutableStateOf(StrokeNoteStore.loadNote(strokeId)) }
+    var showAllMatches by remember(result.queryKeys) { mutableStateOf(false) }
 
     Text(
-        text = "Kalimat Ayat yang Distabilo",
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
+        text = if (strokeId != null) "Kalimat Ayat yang Distabilo" else "Ayat yang Dipilih",
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
         color = QuranColors.TextSecondary
     )
+    val lineSuffix = if (result.lines.isNotEmpty()) "  •  Baris ${result.lines.joinToString(", ")}" else ""
     Text(
-        text = result.queryKeys.joinToString(", ") { verseLabel(it) } +
-            "  •  Baris ${result.lines.joinToString(", ")}",
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Medium,
+        text = result.queryKeys.joinToString(", ") { verseLabel(it) } + lineSuffix,
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.SemiBold,
         color = QuranColors.PrimaryAccent,
         modifier = Modifier.padding(top = 2.dp)
     )
 
-    // Lafaz yang distabilo dengan Font Mushaf & warna merah tebal agar selaras dengan sorotan di bawah
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Text(
             text = result.queryWords.joinToString(" "),
             fontFamily = MushafArabicFontFamily,
-            fontSize = 23.sp,
-            lineHeight = 44.sp,
-            color = if (QuranColors.isDark) Color(0xFFFF8A80) else Color(0xFFC62828),
+            fontSize = 22.sp,
+            lineHeight = 42.sp,
+            color = QuranColors.TextPrimary,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
-                .background(
-                    if (QuranColors.isDark) Color(0xFF2C2612) else Color(0xFFFFF9C4),
-                    RoundedCornerShape(8.dp)
-                )
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .background(QuranColors.CardSubtle, RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         )
     }
 
-    if (result.usedWholeVerse) {
+    if (strokeId != null && result.usedWholeVerse) {
         Text(
-            text = "Coretan pendek (1–2 kata), menampilkan seluruh ayat yang tersentuh.",
-            fontSize = 12.sp,
+            text = "Coretan pendek, menampilkan seluruh ayat yang tersentuh.",
+            fontSize = 11.5.sp,
             color = QuranColors.TextSecondary,
             modifier = Modifier.padding(top = 6.dp)
         )
     }
 
-    Spacer(modifier = Modifier.height(10.dp))
-
-    // Kolom catatan pribadi penghafal (opsional, otomatis tersimpan saat diketik)
-    OutlinedTextField(
-        value = personalNote,
-        onValueChange = {
-            personalNote = it
-            StrokeNoteStore.saveNote(strokeId, it)
-        },
-        label = { Text("Catatan Hafalan Pribadi (Opsional)", fontSize = 12.5.sp) },
-        placeholder = { Text("Tulis pengingat/catatan untuk ayat ini…", fontSize = 12.5.sp) },
-        modifier = Modifier.fillMaxWidth()
-    )
+    if (strokeId != null) {
+        var personalNote by remember(strokeId) { mutableStateOf(StrokeNoteStore.loadNote(strokeId)) }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = personalNote,
+            onValueChange = {
+                personalNote = it
+                StrokeNoteStore.saveNote(strokeId, it)
+            },
+            label = { Text("Catatan Hafalan Pribadi (Opsional)", fontSize = 12.sp) },
+            placeholder = { Text("Tulis pengingat/catatan untuk ayat ini…", fontSize = 12.sp) },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 
     Spacer(modifier = Modifier.height(14.dp))
     HorizontalDivider(thickness = 0.5.dp, color = QuranColors.DividerColor)
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(12.dp))
 
     Text(
-        text = "Ayat Lain yang Mirip (${result.matches.size})",
+        text = "Pasangan Mutasyabihat (${result.matches.size})",
         fontSize = 15.sp,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         color = QuranColors.TextPrimary
     )
 
@@ -330,20 +342,44 @@ private fun ReadyContent(
             text = "Tidak ada pasangan mutasyabihat yang tercatat untuk ayat ini.",
             fontSize = 14.sp,
             color = QuranColors.TextSecondary,
-            modifier = Modifier.padding(top = 6.dp)
+            modifier = Modifier.padding(top = 8.dp)
         )
     } else {
         Text(
-            text = "Kata berwarna MERAH = bagian lafaz yang sama sebagai bantu baca. Ketuk ayat untuk membuka halamannya.",
-            fontSize = 12.sp,
+            text = "Ketuk teks ayat untuk langsung membuka halamannya di mushaf.",
+            fontSize = 11.5.sp,
             color = QuranColors.TextSecondary,
-            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
         )
-        result.matches.forEach { match ->
+
+        val visibleMatches = if (showAllMatches) {
+            result.matches
+        } else {
+            result.matches.take(INITIAL_VISIBLE_CARDS)
+        }
+
+        visibleMatches.forEach { match ->
             MatchCard(
                 match = match,
                 onOpenPage = onOpenPage
             )
+        }
+
+        if (!showAllMatches && result.matches.size > INITIAL_VISIBLE_CARDS) {
+            Spacer(modifier = Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = { showAllMatches = true },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, QuranColors.PrimaryAccent.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Tampilkan semua (${result.matches.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = QuranColors.PrimaryAccent
+                )
+            }
         }
     }
 }
@@ -383,11 +419,59 @@ private fun groupBookSources(refs: List<MutashabihatEngine.BookReference>): List
     }
 }
 
-private fun formatSourceLine(src: GroupedBookSource, actionLabel: String? = null): String {
-    val title = "${src.bookAr} — ${src.authorAr}"
-    val withPage = if (src.pagesLabel.isNotBlank()) "$title, ${src.pagesLabel}" else title
-    val withTag = if (src.isBaitManzuma) "$withPage · bait manzuma" else withPage
-    return if (actionLabel != null) "$withTag · $actionLabel" else withTag
+/**
+ * Membangun baris judul sumber campuran Arab + Latin:
+ * - Judul kitab & nama penulis Arab WAJIB memakai [MushafArabicFontFamily] (font bundel aplikasi).
+ * - Keterangan Latin (hlm., bait manzuma, Baca selengkapnya / Tutup) memakai font UI aplikasi ukuran kecil.
+ */
+private fun buildSourceHeaderAnnotated(
+    src: GroupedBookSource,
+    arabicColor: Color,
+    metaColor: Color,
+    accentColor: Color,
+    actionLabel: String? = null
+): AnnotatedString = buildAnnotatedString {
+    withStyle(
+        SpanStyle(
+            fontFamily = MushafArabicFontFamily,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Normal,
+            color = arabicColor
+        )
+    ) {
+        append(src.bookAr)
+        if (src.authorAr.isNotBlank()) {
+            append(" — ")
+            append(src.authorAr)
+        }
+    }
+    withStyle(
+        SpanStyle(
+            fontFamily = FontFamily.Default,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Normal,
+            color = metaColor
+        )
+    ) {
+        if (src.pagesLabel.isNotBlank()) {
+            append(", ${src.pagesLabel}")
+        }
+        if (src.isBaitManzuma) {
+            append(" · bait manzuma")
+        }
+    }
+    if (actionLabel != null) {
+        withStyle(
+            SpanStyle(
+                fontFamily = FontFamily.Default,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = accentColor
+            )
+        ) {
+            append(" · $actionLabel")
+        }
+    }
 }
 
 @Composable
@@ -399,42 +483,43 @@ private fun MatchCard(
     var firstHasOverflow by remember(match.verse.key) { mutableStateOf(false) }
     var expandedOtherIndices by remember(match.verse.key) { mutableStateOf(emptySet<Int>()) }
 
-    val annotated = buildAnnotatedString {
+    val accent = QuranColors.PrimaryAccent
+    val softHighlightBg = accent.copy(alpha = if (QuranColors.isDark) 0.18f else 0.12f)
+    val softHighlightText = if (QuranColors.isDark) Color(0xFF9BE7C4) else accent
+
+    val annotatedVerse = buildAnnotatedString {
         match.words.forEachIndexed { i, w ->
             if (i > 0) append(" ")
             if (w.matched) {
                 withStyle(
                     SpanStyle(
-                        color = if (QuranColors.isDark) Color(0xFFFF8A80) else Color(0xFFD32F2F),
-                        background = if (QuranColors.isDark) Color(0xFF3E3516) else Color(0xFFFFF59D),
-                        fontWeight = FontWeight.Bold
+                        color = softHighlightText,
+                        background = softHighlightBg,
+                        fontWeight = FontWeight.SemiBold
                     )
                 ) {
                     append(w.text)
                 }
             } else {
-                withStyle(
-                    SpanStyle(
-                        color = QuranColors.TextPrimary
-                    )
-                ) {
+                withStyle(SpanStyle(color = QuranColors.TextPrimary)) {
                     append(w.text)
                 }
             }
         }
     }
 
-    val accentGreen = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-    val sourceBg = if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9)
-    val collapsedRowBg = if (QuranColors.isDark) Color(0xFF242424) else Color(0xFFF1F5F2)
+    val groupedSources = remember(match.verse.key, match.bookReferences) {
+        groupBookSources(match.bookReferences)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .background(QuranColors.CardSubtle, RoundedCornerShape(10.dp))
-            .padding(12.dp)
+            .padding(vertical = 6.dp)
+            .background(QuranColors.CardSubtle, RoundedCornerShape(12.dp))
+            .padding(14.dp)
     ) {
+        // 1. Baris atas + Teks ayat pasangan (paling menonjol, ketuk untuk buka halaman)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -447,63 +532,60 @@ private fun MatchCard(
             ) {
                 Text(
                     text = verseLabel(match.verse.key),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = QuranColors.PrimaryAccent
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent
                 )
                 Text(
                     text = "Hal. ${match.verse.page}",
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
                     color = QuranColors.TextSecondary
                 )
             }
             if (match.isCuratedHuffaz) {
                 Text(
-                    text = if (match.bookReferences.isNotEmpty()) {
+                    text = if (groupedSources.isNotEmpty()) {
                         "Juga di Rujukan Huffaz"
                     } else {
                         "Rujukan Huffaz"
                     },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    color = accentGreen,
+                    color = accent,
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
+
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Text(
-                    text = annotated,
+                    text = annotatedVerse,
                     fontFamily = MushafArabicFontFamily,
-                    fontSize = 22.sp,
-                    lineHeight = 42.sp,
+                    fontSize = 23.sp,
+                    lineHeight = 44.sp,
                     color = QuranColors.TextPrimary,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp)
+                        .padding(top = 8.dp)
                 )
             }
         }
 
-        val groupedSources = remember(match.verse.key, match.bookReferences) {
-            groupBookSources(match.bookReferences)
-        }
+        // 2. Sumber utama terbuka (pratinjau maks. 4 baris) + 3. Daftar sumber berikutnya dipisah garis tipis
         if (groupedSources.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = QuranColors.DividerColor)
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Sumber pertama: terbuka default sebagai pratinjau maksimal 4 baris
             val firstSrc = groupedSources.first()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(sourceBg, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = formatSourceLine(firstSrc),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accentGreen
+                    text = buildSourceHeaderAnnotated(
+                        src = firstSrc,
+                        arabicColor = QuranColors.TextPrimary,
+                        metaColor = QuranColors.TextSecondary,
+                        accentColor = accent
+                    ),
+                    lineHeight = 22.sp
                 )
                 if (firstSrc.explanationAr.isNotBlank()) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -511,7 +593,7 @@ private fun MatchCard(
                             text = firstSrc.explanationAr,
                             fontFamily = MushafArabicFontFamily,
                             fontSize = 16.sp,
-                            lineHeight = 28.sp,
+                            lineHeight = 29.sp,
                             color = QuranColors.TextPrimary,
                             maxLines = if (firstExpanded) Int.MAX_VALUE else 4,
                             overflow = TextOverflow.Ellipsis,
@@ -522,15 +604,15 @@ private fun MatchCard(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp)
+                                .padding(top = 6.dp)
                         )
                     }
                     if (firstHasOverflow || firstExpanded) {
                         Text(
                             text = if (firstExpanded) "Tutup" else "Baca selengkapnya",
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = QuranColors.PrimaryAccent,
+                            fontWeight = FontWeight.Medium,
+                            color = accent,
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .clickable { firstExpanded = !firstExpanded }
@@ -539,14 +621,13 @@ private fun MatchCard(
                 }
             }
 
-            // Sumber berikutnya: masing-masing satu baris kecil independen per kitab dengan nama kitab + halaman
             groupedSources.drop(1).forEachIndexed { idx, src ->
                 val isOpen = idx in expandedOtherIndices
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = QuranColors.DividerColor)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (isOpen) sourceBg else collapsedRowBg, RoundedCornerShape(8.dp))
                         .clickable {
                             expandedOtherIndices = if (isOpen) {
                                 expandedOtherIndices - idx
@@ -554,16 +635,17 @@ private fun MatchCard(
                                 expandedOtherIndices + idx
                             }
                         }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(top = 8.dp, bottom = 2.dp)
                 ) {
                     Text(
-                        text = formatSourceLine(
+                        text = buildSourceHeaderAnnotated(
                             src = src,
+                            arabicColor = if (isOpen) QuranColors.TextPrimary else QuranColors.TextSecondary,
+                            metaColor = QuranColors.TextSecondary,
+                            accentColor = accent,
                             actionLabel = if (isOpen) "Tutup" else "Baca selengkapnya"
                         ),
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isOpen) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isOpen) accentGreen else QuranColors.TextPrimary
+                        lineHeight = 22.sp
                     )
                     if (isOpen && src.explanationAr.isNotBlank()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -571,11 +653,11 @@ private fun MatchCard(
                                 text = src.explanationAr,
                                 fontFamily = MushafArabicFontFamily,
                                 fontSize = 16.sp,
-                                lineHeight = 28.sp,
+                                lineHeight = 29.sp,
                                 color = QuranColors.TextPrimary,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp)
+                                    .padding(top = 6.dp)
                             )
                         }
                     }

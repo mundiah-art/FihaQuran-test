@@ -18,6 +18,11 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean(KEY_PAGE_CURL, true)
         set(value) = sp.edit().putBoolean(KEY_PAGE_CURL, value).apply()
 
+    /** Mode Full Mutasyabihat: menandai seluruh ayat bermutasyabihat di halaman mushaf dan membuka daftar saat diketuk. */
+    var fullMutashabihatMode: Boolean
+        get() = sp.getBoolean(KEY_FULL_MUTASHABIHAT, false)
+        set(value) = sp.edit().putBoolean(KEY_FULL_MUTASHABIHAT, value).apply()
+
     /**
      * Pilihan Tipe / Edisi Halaman Mushaf:
      * - `"classic"` (Default): Mushaf Madinah Classic (1405H / King Fahd Classic Image Layout)
@@ -52,6 +57,7 @@ class Prefs(ctx: Context) {
         private const val KEY_LAST_PAGE = "last_page"
         private const val KEY_NIGHT = "night_mode"
         private const val KEY_PAGE_CURL = "page_curl_enabled"
+        private const val KEY_FULL_MUTASHABIHAT = "full_mutashabihat_mode"
         private const val KEY_MUSHAF_LAYOUT = "mushaf_layout_edition"
         private const val KEY_BOOKMARKS = "bookmarks"
     }

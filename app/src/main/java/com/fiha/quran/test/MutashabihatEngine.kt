@@ -95,6 +95,14 @@ object MutashabihatEngine {
     @Volatile
     private var booksMap: Map<String, Map<String, List<BookReference>>>? = null
 
+    private class FullMutashabihatIndex(
+        val absAyahSet: Set<Int>,
+        val bookCountByKey: Map<String, Int>
+    )
+
+    @Volatile
+    private var fullIndex: FullMutashabihatIndex? = null
+
     private val surahAyahOffsets: IntArray by lazy {
         val offsets = IntArray(QuranData.SURAHS.size)
         var acc = 0
@@ -288,6 +296,115 @@ object MutashabihatEngine {
             }
             else -> emptyList()
         }
+    }
+
+    /** Mengubah format `"surah:ayah"` 1-based menjadi indeks ayat absolut 0-based (0..6235). */
+    fun keyToAbsoluteAyah(verseKey: String): Int? {
+        val parts = verseKey.split(":")
+        val s = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val a = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        if (s !in 1..QuranData.SURAHS.size) return null
+        val maxA = QuranData.SURAHS[s - 1].ayahCount
+        if (a !in 1..maxA) return null
+        return surahAyahOffsets[s - 1] + (a - 1)
+    }
+
+    /**
+     * Membangun dan men-cache sekali di memori himpunan seluruh indeks ayat absolut (0..6235)
+     * yang memiliki pasangan mutasyabihat tercatat (dari 9 kitab JSON atau Rujukan Huffaz).
+     */
+    @Synchronized
+    fun ensureFullMutashabihatIndex(context: Context): Set<Int> {
+        fullIndex?.let { return it.absAyahSet }
+        val curated = ensureCuratedMap(context)
+        val books = ensureBooksMap(context)
+        val absSet = HashSet<Int>(4096)
+        val bookCount = HashMap<String, Int>(4096)
+
+        for ((vk, targets) in curated) {
+            if (targets.isEmpty()) continue
+            keyToAbsoluteAyah(vk)?.let { absSet.add(it) }
+            bookCount.putIfAbsent(vk, 0)
+        }
+        for ((vk, targetMap) in books) {
+            if (targetMap.isEmpty()) continue
+            keyToAbsoluteAyah(vk)?.let { absSet.add(it) }
+            val distinctBooks = HashSet<String>()
+            for (refs in targetMap.values) {
+                for (r in refs) distinctBooks.add(r.assetFile)
+            }
+            bookCount[vk] = distinctBooks.size
+        }
+
+        val built = FullMutashabihatIndex(absSet, bookCount)
+        fullIndex = built
+        return built.absAyahSet
+    }
+
+    fun hasMutashabihat(verseKey: String): Boolean {
+        val fi = fullIndex ?: return false
+        val absIdx = keyToAbsoluteAyah(verseKey) ?: return false
+        return absIdx in fi.absAyahSet
+    }
+
+    fun bookCountForVerse(verseKey: String): Int =
+        fullIndex?.bookCountByKey?.get(verseKey) ?: 0
+
+    /**
+     * Menganalisis satu ayat penuh berdasarkan [verseKey] (mis. `"2:49"`) untuk Mode Full Mutasyabihat
+     * tanpa perlu menstabilo terlebih dahulu.
+     */
+    fun analyzeVerse(
+        verseKey: String,
+        context: Context? = null
+    ): Result? {
+        val idx = ensureIndex() ?: return null
+        val viSelf = idx.byKey[verseKey] ?: return null
+        val selfEntry = idx.verses[viSelf]
+        val qTokens = selfEntry.tokens
+
+        val curated = ensureCuratedMap(context)
+        val books = ensureBooksMap(context)
+        val huffazTargetKeys = curated[verseKey].orEmpty()
+        val bookTargetMap = books[verseKey].orEmpty()
+
+        val allTargetKeys = LinkedHashSet<String>()
+        allTargetKeys.addAll(huffazTargetKeys)
+        allTargetKeys.addAll(bookTargetMap.keys)
+        allTargetKeys.remove(verseKey)
+
+        val matches = ArrayList<Match>()
+        for (targetKey in allTargetKeys) {
+            val vi = idx.byKey[targetKey] ?: continue
+            val v = idx.verses[vi]
+            val isHuffaz = targetKey in huffazTargetKeys
+            val refs = bookTargetMap[targetKey]
+                ?.sortedWith(compareBy<BookReference>({ bookSortRank(it) }, { it.assetFile }, { it.page }))
+                .orEmpty()
+            val matchedIdx = lcsMatchedIndices(qTokens, v.tokens)
+            matches.add(
+                Match(
+                    verse = v,
+                    isCuratedHuffaz = isHuffaz,
+                    words = v.words.mapIndexed { i, w -> CandidateWord(w, i in matchedIdx) },
+                    bookReferences = refs
+                )
+            )
+        }
+
+        matches.sortWith(
+            compareByDescending<Match> { m -> m.bookReferences.map { it.assetFile }.distinct().size }
+                .thenBy { it.verse.surah }
+                .thenBy { it.verse.ayah }
+        )
+
+        return Result(
+            queryKeys = listOf(verseKey),
+            queryWords = selfEntry.words,
+            lines = emptyList(),
+            usedWholeVerse = true,
+            matches = matches
+        )
     }
 
     @Synchronized

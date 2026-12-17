@@ -98,6 +98,9 @@ fun InteractivePageCurlReader(
     highlightVersion: Int,
     onHighlightsModified: () -> Unit,
     onStrokeSelected: (HighlightManager.BrushStroke) -> Unit = {},
+    fullMutashabihatMode: Boolean = false,
+    mutashabihatOverlayVersion: Int = 0,
+    onMarkedVerseTapped: (String) -> Unit = {},
     getCachedBitmap: (Int) -> Bitmap?,
     loadPageBitmap: suspend (Int) -> Bitmap?,
     onPageChanged: (Int) -> Unit,
@@ -127,6 +130,8 @@ fun InteractivePageCurlReader(
     // setiap kali slider mengirim perubahan angka mikro!
     val latestIsScrubbing by rememberUpdatedState(isScrubbing)
     val latestScrubTargetFloat by rememberUpdatedState(scrubTargetPageFloat)
+    val latestFullMutashabihat by rememberUpdatedState(fullMutashabihatMode)
+    val latestOnMarkedVerseTapped by rememberUpdatedState(onMarkedVerseTapped)
 
     // Sinkronkan posisi visual saat berpindah halaman secara normal (di luar scrubbing)
     LaunchedEffect(currentPage, isScrubbing) {
@@ -590,7 +595,14 @@ fun InteractivePageCurlReader(
                             if (tappedStroke != null) {
                                 onStrokeSelected(tappedStroke)
                             } else {
-                                onSingleTap()
+                                val tappedMarkedVerse = if (latestFullMutashabihat && tapNorm != null) {
+                                    PageMutashabihatOverlay.findMarkedVerseAt(currentPage, tapNorm.first, tapNorm.second)
+                                } else null
+                                if (tappedMarkedVerse != null) {
+                                    latestOnMarkedVerseTapped(tappedMarkedVerse)
+                                } else {
+                                    onSingleTap()
+                                }
                             }
                         } else if (isDraggingCurl && curlDirection != 0) {
                             val vx = velocityTracker.calculateVelocity().x
@@ -752,6 +764,8 @@ fun InteractivePageCurlReader(
             }
 
             // Case 1: Idle (no active curl & no active riffling)
+            // Baca versi overlay agar Canvas langsung redraw saat span halaman selesai dihitung di IO
+            val drawFullMutashabihat = fullMutashabihatMode && mutashabihatOverlayVersion >= 0
             if (effectiveDir == 0) {
                 canvas.save()
                 if (zoomScale > 1.01f) {
@@ -778,7 +792,8 @@ fun InteractivePageCurlReader(
                     drawFooter = true,
                     statusBarTopPx = statusBarTopPx,
                     navBarBottomPx = navBarBottomPx,
-                    mushafTypeface = mushafTypeface
+                    mushafTypeface = mushafTypeface,
+                    fullMutashabihatMode = drawFullMutashabihat
                 )
                 canvas.restore()
                 return@Canvas
@@ -808,7 +823,8 @@ fun InteractivePageCurlReader(
                     drawFooter = true,
                     statusBarTopPx = statusBarTopPx,
                     navBarBottomPx = navBarBottomPx,
-                    mushafTypeface = mushafTypeface
+                    mushafTypeface = mushafTypeface,
+                    fullMutashabihatMode = drawFullMutashabihat
                 )
                 return@Canvas
             }
@@ -838,7 +854,8 @@ fun InteractivePageCurlReader(
                 drawFooter = true,
                 statusBarTopPx = statusBarTopPx,
                 navBarBottomPx = navBarBottomPx,
-                mushafTypeface = mushafTypeface
+                mushafTypeface = mushafTypeface,
+                fullMutashabihatMode = drawFullMutashabihat
             )
 
             buildHalfPlanePolygon(clipUnderPath, w, h, mx, my, ux, uy)
@@ -866,7 +883,8 @@ fun InteractivePageCurlReader(
                 drawFooter = true,
                 statusBarTopPx = statusBarTopPx,
                 navBarBottomPx = navBarBottomPx,
-                mushafTypeface = mushafTypeface
+                mushafTypeface = mushafTypeface,
+                fullMutashabihatMode = drawFullMutashabihat
             )
 
             // Alpha bayangan & garis lipatan memudar lembut (fade-out) saat kertas hampir menempel rata
@@ -1302,7 +1320,8 @@ internal fun drawPageWithArabicFooter(
     drawFooter: Boolean,
     statusBarTopPx: Float = 0f,
     navBarBottomPx: Float = 0f,
-    mushafTypeface: Typeface? = null
+    mushafTypeface: Typeface? = null,
+    fullMutashabihatMode: Boolean = false
 ) {
     // Indikator Halaman Kanan (Ganjil) vs Halaman Kiri (Genap) ala Mushaf Cetak & Aplikasi Quran Resmi:
     // - Halaman Ganjil (1, 3, 5...): Halaman Kanan -> Tumpukan 3 halaman di tepi KANAN luar, bayangan jilidan di KIRI dalam
@@ -1336,6 +1355,21 @@ internal fun drawPageWithArabicFooter(
         val top = ((h - dh) * 0.5f).roundToInt()
         dstRect.set(left, top, left + dw, top + dh)
         canvas.drawBitmap(bmp, null, dstRect, pagePaint)
+
+        // Penanda lembut Mode Full Mutasyabihat (di bawah stabilo pengguna agar tidak pernah menimpa stabilo)
+        if (fullMutashabihatMode) {
+            val spans = PageMutashabihatOverlay.getCachedSpans(pageNumber)
+            if (!spans.isNullOrEmpty()) {
+                PageMutashabihatOverlay.drawMarkers(
+                    canvas = canvas,
+                    spans = spans,
+                    pageDstRect = dstRect,
+                    paint = highlightPaint,
+                    density = density,
+                    nightMode = nightMode
+                )
+            }
+        }
 
         // Gambar seluruh coretan Stabilo Kuas Organik di atas halaman mushaf
         if (strokes.isNotEmpty()) {
