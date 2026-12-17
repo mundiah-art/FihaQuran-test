@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LightMode
@@ -90,6 +92,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -152,6 +155,7 @@ class MainActivity : ComponentActivity(), AssetDownloader.Listener {
     private var downloadState by mutableStateOf(AssetDownloader.state)
     private var lastReadPage by mutableIntStateOf(1)
     private var nightMode by mutableStateOf(false)
+    private var fullMutashabihatMode by mutableStateOf(false)
     private var bookmarks by mutableStateOf<List<Int>>(emptyList())
     private var highlightedPages by mutableStateOf<List<Pair<Int, Int>>>(emptyList())
     private var updateState by mutableStateOf(AppUpdater.UpdateState())
@@ -182,6 +186,7 @@ class MainActivity : ComponentActivity(), AssetDownloader.Listener {
                     downloadState = downloadState,
                     lastReadPage = lastReadPage,
                     nightMode = nightMode,
+                    fullMutashabihatMode = fullMutashabihatMode,
                     bookmarks = bookmarks,
                     highlightedPages = highlightedPages,
                     updateState = updateState,
@@ -196,6 +201,17 @@ class MainActivity : ComponentActivity(), AssetDownloader.Listener {
                         nightMode = next
                         QuranColors.isDark = next
                         applyFihaEdgeToEdge(next)
+                    },
+                    onToggleFullMutashabihat = {
+                        val next = !fullMutashabihatMode
+                        prefs.fullMutashabihatMode = next
+                        fullMutashabihatMode = next
+                        Toast.makeText(
+                            this,
+                            if (next) "Mode Full Mutasyabihat aktif"
+                            else "Mode Full Mutasyabihat dimatikan",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     },
                     onOpenSettings = {
                         startActivity(Intent(this, SettingsActivity::class.java))
@@ -260,6 +276,7 @@ class MainActivity : ComponentActivity(), AssetDownloader.Listener {
         downloadState = AssetDownloader.state
         lastReadPage = prefs.lastPage
         nightMode = prefs.nightMode
+        fullMutashabihatMode = prefs.fullMutashabihatMode
         QuranColors.isDark = nightMode
         applyFihaEdgeToEdge(nightMode)
         bookmarks = prefs.bookmarks()
@@ -360,6 +377,7 @@ fun QuranMainScreen(
     downloadState: AssetDownloader.State = AssetDownloader.State(),
     lastReadPage: Int = 1,
     nightMode: Boolean = false,
+    fullMutashabihatMode: Boolean = false,
     bookmarks: List<Int> = emptyList(),
     highlightedPages: List<Pair<Int, Int>> = emptyList(),
     updateState: AppUpdater.UpdateState = AppUpdater.UpdateState(),
@@ -369,6 +387,7 @@ fun QuranMainScreen(
     onCancelDownload: () -> Unit = {},
     onOpenPage: (Int) -> Unit = {},
     onToggleNightMode: () -> Unit = {},
+    onToggleFullMutashabihat: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onRemoveBookmark: (Int) -> Unit = {},
     onRemoveHighlightedPage: (Int) -> Unit = {},
@@ -426,6 +445,39 @@ fun QuranMainScreen(
                             )
                         },
                         actions = {
+                            // 0. Toggle Mode Full Mutasyabihat (langsung terlihat di toolbar atas beranda)
+                            val accent = QuranColors.PrimaryAccent
+                            Row(
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(
+                                        if (fullMutashabihatMode) accent.copy(alpha = if (nightMode) 0.28f else 0.16f)
+                                        else Color.Transparent
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (fullMutashabihatMode) accent else QuranColors.DividerColor,
+                                        shape = RoundedCornerShape(18.dp)
+                                    )
+                                    .clickable { onToggleFullMutashabihat() }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CompareArrows,
+                                    contentDescription = "Mode Full Mutasyabihat",
+                                    tint = if (fullMutashabihatMode) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Mutasyabihat",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (fullMutashabihatMode) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (fullMutashabihatMode) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             // 1. Dark / Light Theme toggle icon (touch target 48dp standar M3)
                             IconButton(onClick = onToggleNightMode) {
                                 Icon(

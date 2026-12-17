@@ -40,12 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
@@ -420,56 +420,75 @@ private fun groupBookSources(refs: List<MutashabihatEngine.BookReference>): List
 }
 
 /**
- * Membangun baris judul sumber campuran Arab + Latin:
- * - Judul kitab & nama penulis Arab WAJIB memakai [MushafArabicFontFamily] (font bundel aplikasi).
- * - Keterangan Latin (hlm., bait manzuma, Baca selengkapnya / Tutup) memakai font UI aplikasi ukuran kecil.
+ * Baris judul sumber dua kolom (tanpa mencampur Arab & Latin dalam satu Text):
+ * - Sisi kiri (LTR): "hlm. X", penanda "bait manzuma" (khusus Hidayatul Murtab), dan "Baca selengkapnya"/"Tutup".
+ * - Sisi kanan (RTL): nama kitab + penulis Arab dengan [MushafArabicFontFamily], maks. 2 baris, rata kanan.
  */
-private fun buildSourceHeaderAnnotated(
+@Composable
+private fun BookSourceHeaderRow(
     src: GroupedBookSource,
-    arabicColor: Color,
-    metaColor: Color,
-    accentColor: Color,
-    actionLabel: String? = null
-): AnnotatedString = buildAnnotatedString {
-    withStyle(
-        SpanStyle(
-            fontFamily = MushafArabicFontFamily,
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.Normal,
-            color = arabicColor
-        )
+    actionLabel: String?,
+    isExpanded: Boolean,
+    accent: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top
     ) {
-        append(src.bookAr)
-        if (src.authorAr.isNotBlank()) {
-            append(" — ")
-            append(src.authorAr)
-        }
-    }
-    withStyle(
-        SpanStyle(
-            fontFamily = FontFamily.Default,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Normal,
-            color = metaColor
-        )
-    ) {
-        if (src.pagesLabel.isNotBlank()) {
-            append(", ${src.pagesLabel}")
-        }
-        if (src.isBaitManzuma) {
-            append(" · bait manzuma")
-        }
-    }
-    if (actionLabel != null) {
-        withStyle(
-            SpanStyle(
-                fontFamily = FontFamily.Default,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = accentColor
-            )
+        // Sisi kiri (LTR): metadata Latin bertumpuk rapi
+        Column(
+            horizontalAlignment = Alignment.Start,
+            modifier = Modifier.padding(top = 2.dp)
         ) {
-            append(" · $actionLabel")
+            if (src.pagesLabel.isNotBlank()) {
+                Text(
+                    text = src.pagesLabel,
+                    fontFamily = FontFamily.Default,
+                    fontSize = 11.sp,
+                    color = QuranColors.TextSecondary
+                )
+            }
+            if (src.isBaitManzuma) {
+                Text(
+                    text = "bait manzuma",
+                    fontFamily = FontFamily.Default,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = accent
+                )
+            }
+            if (actionLabel != null) {
+                Text(
+                    text = actionLabel,
+                    fontFamily = FontFamily.Default,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = accent,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+
+        // Sisi kanan (RTL): murni judul kitab + penulis Arab dengan font mushaf bundel
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Text(
+                text = buildString {
+                    append(src.bookAr)
+                    if (src.authorAr.isNotBlank()) {
+                        append(" — ")
+                        append(src.authorAr)
+                    }
+                },
+                fontFamily = MushafArabicFontFamily,
+                fontSize = 14.5.sp,
+                lineHeight = 24.sp,
+                color = if (isExpanded) QuranColors.TextPrimary else QuranColors.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -484,26 +503,19 @@ private fun MatchCard(
     var expandedOtherIndices by remember(match.verse.key) { mutableStateOf(emptySet<Int>()) }
 
     val accent = QuranColors.PrimaryAccent
-    val softHighlightBg = accent.copy(alpha = if (QuranColors.isDark) 0.18f else 0.12f)
-    val softHighlightText = if (QuranColors.isDark) Color(0xFF9BE7C4) else accent
+    val matchedWordColor = if (QuranColors.isDark) Color(0xFF81C784) else accent
 
+    // Sorotan kata yang sama HANYA mengubah warna teks (tanpa kotak latar dan tanpa ubah fontWeight)
+    // agar teks Arab mengalir natural dengan font mushaf, spasi seragam, dan tidak bergeser vertikal.
     val annotatedVerse = buildAnnotatedString {
         match.words.forEachIndexed { i, w ->
             if (i > 0) append(" ")
-            if (w.matched) {
-                withStyle(
-                    SpanStyle(
-                        color = softHighlightText,
-                        background = softHighlightBg,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                ) {
-                    append(w.text)
-                }
-            } else {
-                withStyle(SpanStyle(color = QuranColors.TextPrimary)) {
-                    append(w.text)
-                }
+            withStyle(
+                SpanStyle(
+                    color = if (w.matched) matchedWordColor else QuranColors.TextPrimary
+                )
+            ) {
+                append(w.text)
             }
         }
     }
@@ -578,14 +590,11 @@ private fun MatchCard(
 
             val firstSrc = groupedSources.first()
             Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = buildSourceHeaderAnnotated(
-                        src = firstSrc,
-                        arabicColor = QuranColors.TextPrimary,
-                        metaColor = QuranColors.TextSecondary,
-                        accentColor = accent
-                    ),
-                    lineHeight = 22.sp
+                BookSourceHeaderRow(
+                    src = firstSrc,
+                    actionLabel = null,
+                    isExpanded = true,
+                    accent = accent
                 )
                 if (firstSrc.explanationAr.isNotBlank()) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -637,15 +646,11 @@ private fun MatchCard(
                         }
                         .padding(top = 8.dp, bottom = 2.dp)
                 ) {
-                    Text(
-                        text = buildSourceHeaderAnnotated(
-                            src = src,
-                            arabicColor = if (isOpen) QuranColors.TextPrimary else QuranColors.TextSecondary,
-                            metaColor = QuranColors.TextSecondary,
-                            accentColor = accent,
-                            actionLabel = if (isOpen) "Tutup" else "Baca selengkapnya"
-                        ),
-                        lineHeight = 22.sp
+                    BookSourceHeaderRow(
+                        src = src,
+                        actionLabel = if (isOpen) "Tutup" else "Baca selengkapnya",
+                        isExpanded = isOpen,
+                        accent = accent
                     )
                     if (isOpen && src.explanationAr.isNotBlank()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

@@ -459,6 +459,68 @@ private fun ReaderScreen(
             )
         }
 
+        // Tombol Toggle Mode Full Mutasyabihat yang SELALU terlihat di bagian atas halaman mushaf
+        // (tanpa perlu mengetuk layar atau membuka menu) saat toolbar tersembunyi dan bukan mode stabilo.
+        AnimatedVisibility(
+            visible = !showBars && !isHighlightMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 4.dp)
+        ) {
+            val accent = QuranColors.PrimaryAccent
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (fullMutashabihatMode) accent.copy(alpha = if (nightMode) 0.32f else 0.18f)
+                        else if (nightMode) Color(0xCC1C2024) else Color(0xE6F7F3E7)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (fullMutashabihatMode) accent
+                        else if (nightMode) Color(0x44FFFFFF) else Color(0x33706040),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .clickable {
+                        fullMutashabihatMode = !fullMutashabihatMode
+                        prefs.fullMutashabihatMode = fullMutashabihatMode
+                        if (fullMutashabihatMode && !QuranTextRepository.isComplete()) {
+                            Toast.makeText(
+                                context,
+                                "Mode Mutasyabihat aktif. Unduh data teks ayat sekali saja via Stabilo agar penanda tampil.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                if (fullMutashabihatMode) "Mode Full Mutasyabihat aktif — ketuk ayat bertanda"
+                                else "Mode Full Mutasyabihat dimatikan",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    .padding(horizontal = 11.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CompareArrows,
+                    contentDescription = "Mode Full Mutasyabihat",
+                    tint = if (fullMutashabihatMode) accent else if (nightMode) Color(0xFFCFD8DC) else Color(0xFF4E4639),
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Mutasyabihat",
+                    fontSize = 11.5.sp,
+                    fontWeight = if (fullMutashabihatMode) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (fullMutashabihatMode) accent else if (nightMode) Color(0xFFCFD8DC) else Color(0xFF4E4639)
+                )
+            }
+        }
+
         // Top Bar Overlay (Hanya muncul saat showBars == true dan TIDAK sedang mode stabilo,
         // sehingga saat mode stabilo aktif seluruh baris ayat bagian atas 100% terbuka dan bebas dicoret!)
         AnimatedVisibility(
