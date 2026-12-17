@@ -29,17 +29,15 @@ object ArabicText {
 }
 
 /**
- * Mesin Hybrid Pencari Ayat Mirip (Mutasyabihat):
- * 1. Rujukan Kitab Huffaz (`assets/mutashabiha_data.json` dari Waqar144 / Qari Idrees Al-Asim, CC0 1.0):
- *    Menampilkan pasangan ayat yang paling sering mengecoh para penghafal Al-Qur'an.
- * 2. Pencocokan Frasa 3-Kata & Longest Common Subsequence (LCS) atas seluruh 6.236 ayat Al-Qur'an
- *    dengan ambang batas ketat **≥ 50% (`0.50f`)**:
- *    Menemukan kemiripan spesifik pada potongan kalimat yang digaris stabilo dan menyorot kata-kata yang SAMA.
+ * Mesin Pencari Ayat Mirip (Mutasyabihat) berbasis kitab & rujukan huffaz:
+ * 1. Rujukan Kitab Huffaz (`assets/mutashabiha_data.json` dari Waqar144 / Qari Idrees Al-Asim, CC0 1.0).
+ * 2. Seluruh file kitab `assets/mutashabiha_*.json` selain `mutashabiha_data.json`
+ *    (mis. `mutashabiha_kisai.json`, `mutashabiha_abbad.json`, dan kitab tambahan berikutnya).
+ *
+ * Pencocokan matematis (trigram/bigram + LCS) dimatikan sebagai sumber hasil;
+ * LCS hanya digunakan sebagai bantu baca untuk menyorot kata yang sama antarayat.
  */
 object MutashabihatEngine {
-
-    /** Ambang batas minimal kemiripan untuk pencocokan matematis murni (50%). */
-    private const val MIN_MATH_SIMILARITY = 0.50f
 
     class VerseEntry(
         val key: String,
@@ -52,7 +50,8 @@ object MutashabihatEngine {
 
     class CandidateWord(val text: String, val matched: Boolean)
 
-    data class KisaiReference(
+    data class BookReference(
+        val assetFile: String,
         val bookAr: String,
         val authorAr: String,
         val bookId: String,
@@ -63,10 +62,9 @@ object MutashabihatEngine {
 
     class Match(
         val verse: VerseEntry,
-        val score: Float,
         val isCuratedHuffaz: Boolean,
         val words: List<CandidateWord>,
-        val kisaiReferences: List<KisaiReference> = emptyList()
+        val bookReferences: List<BookReference> = emptyList()
     )
 
     class Result(
@@ -79,9 +77,7 @@ object MutashabihatEngine {
 
     private class Index(
         val verses: List<VerseEntry>,
-        val byKey: HashMap<String, Int>,
-        val trigrams: HashMap<String, IntArray>,
-        val bigrams: HashMap<String, IntArray>
+        val byKey: HashMap<String, Int>
     )
 
     @Volatile
@@ -91,9 +87,9 @@ object MutashabihatEngine {
     @Volatile
     private var curatedMap: Map<String, Set<String>>? = null
 
-    /** Peta dari verseKey -> (targetVerseKey -> daftar rujukan kitab al-Kisa'i). */
+    /** Peta dari verseKey -> (targetVerseKey -> daftar rujukan dari seluruh file kitab mutashabiha_*.json). */
     @Volatile
-    private var kisaiMap: Map<String, Map<String, List<KisaiReference>>>? = null
+    private var booksMap: Map<String, Map<String, List<BookReference>>>? = null
 
     private val surahAyahOffsets: IntArray by lazy {
         val offsets = IntArray(QuranData.SURAHS.size)
@@ -106,8 +102,8 @@ object MutashabihatEngine {
     }
 
     /**
-     * Mengubah indeks ayat 0-based (0..6235) dari `mutashabiha_data.json` (Waqar144 / Qari Idrees Al-Asim)
-     * menjadi format `"surah:ayah"` 1-based (misal: `0 -> "1:1"`, `9 -> "2:3"`, `40 -> "2:34"`).
+     * Mengubah indeks ayat 0-based (0..6235) menjadi format `"surah:ayah"` 1-based
+     * (misal: `0 -> "1:1"`, `9 -> "2:3"`, `40 -> "2:34"`).
      */
     private fun absoluteAyahToKey(zeroBasedAyah: Int): String? {
         val absAyah = zeroBasedAyah + 1
@@ -166,21 +162,42 @@ object MutashabihatEngine {
     }
 
     @Synchronized
-    private fun ensureKisaiMap(context: Context?): Map<String, Map<String, List<KisaiReference>>> {
-        kisaiMap?.let { return it }
+    private fun ensureBooksMap(context: Context?): Map<String, Map<String, List<BookReference>>> {
+        booksMap?.let { return it }
         if (context == null) return emptyMap()
-        val parsed = try {
-            val jsonText = context.assets.open("mutashabiha_kisai.json").bufferedReader().use { it.readText() }
-            parseKisaiJson(jsonText)
+        val merged = HashMap<String, HashMap<String, MutableList<BookReference>>>()
+        try {
+            val assetFiles = context.assets.list("")
+                ?.filter { it.startsWith("mutashabiha_") && it.endsWith(".json") && it != "mutashabiha_data.json" }
+                ?.sorted()
+                .orEmpty()
+            for (fileName in assetFiles) {
+                try {
+                    val jsonText = context.assets.open(fileName).bufferedReader().use { it.readText() }
+                    mergeBookJsonInto(jsonText, fileName, merged)
+                } catch (_: Throwable) {
+                }
+            }
         } catch (_: Throwable) {
-            emptyMap()
         }
-        kisaiMap = parsed
-        return parsed
+        booksMap = merged
+        return merged
     }
 
-    internal fun parseKisaiJson(jsonText: String): Map<String, Map<String, List<KisaiReference>>> {
-        val map = HashMap<String, HashMap<String, MutableList<KisaiReference>>>()
+    internal fun parseBookJson(
+        jsonText: String,
+        assetFile: String = ""
+    ): Map<String, Map<String, List<BookReference>>> {
+        val map = HashMap<String, HashMap<String, MutableList<BookReference>>>()
+        mergeBookJsonInto(jsonText, assetFile, map)
+        return map
+    }
+
+    private fun mergeBookJsonInto(
+        jsonText: String,
+        assetFile: String,
+        map: HashMap<String, HashMap<String, MutableList<BookReference>>>
+    ) {
         val arr = JSONArray(jsonText)
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
@@ -193,10 +210,11 @@ object MutashabihatEngine {
                 targetKeys.addAll(extractAyahKeys(mutObj.opt("ayah")))
             }
             val sourceObj = item.optJSONObject("source")
-            val ref = KisaiReference(
-                bookAr = sourceObj?.optString("book_ar", "مشتبهات القرآن").orEmpty().ifBlank { "مشتبهات القرآن" },
-                authorAr = sourceObj?.optString("author_ar", "الكسائي").orEmpty().ifBlank { "الكسائي" },
-                bookId = sourceObj?.optString("book_id", "Fiha Maktabah Digital 29986").orEmpty(),
+            val ref = BookReference(
+                assetFile = assetFile,
+                bookAr = sourceObj?.optString("book_ar", "").orEmpty(),
+                authorAr = sourceObj?.optString("author_ar", "").orEmpty(),
+                bookId = sourceObj?.optString("book_id", "").orEmpty(),
                 page = sourceObj?.optInt("page", 0) ?: 0,
                 phraseAr = item.optString("phrase_ar", ""),
                 explanationAr = item.optString("explanation_ar", "")
@@ -205,19 +223,38 @@ object MutashabihatEngine {
             for (sk in srcKeys) {
                 for (tk in targetKeys) {
                     if (tk != sk) {
-                        val fwd = map.getOrPut(sk) { HashMap() }.getOrPut(tk) { ArrayList() }
-                        if (fwd.none { it.page == ref.page && it.explanationAr == ref.explanationAr }) {
-                            fwd.add(ref)
-                        }
-                        val rev = map.getOrPut(tk) { HashMap() }.getOrPut(sk) { ArrayList() }
-                        if (rev.none { it.page == ref.page && it.explanationAr == ref.explanationAr }) {
-                            rev.add(ref)
-                        }
+                        addUniqueRef(map, sk, tk, ref)
+                        addUniqueRef(map, tk, sk, ref)
                     }
                 }
             }
         }
-        return map
+    }
+
+    private fun addUniqueRef(
+        map: HashMap<String, HashMap<String, MutableList<BookReference>>>,
+        fromKey: String,
+        toKey: String,
+        ref: BookReference
+    ) {
+        val list = map.getOrPut(fromKey) { HashMap() }.getOrPut(toKey) { ArrayList() }
+        if (list.none {
+                it.bookId == ref.bookId &&
+                    it.page == ref.page &&
+                    it.explanationAr == ref.explanationAr
+            }
+        ) {
+            list.add(ref)
+        }
+    }
+
+    /** Urutan kitab: al-Kisa'i -> al-Abbad -> kitab lainnya (alfabetis). */
+    private fun bookSortRank(ref: BookReference): Int = when {
+        ref.assetFile.contains("kisai", ignoreCase = true) ||
+            ref.authorAr.contains("الكسائي") -> 0
+        ref.assetFile.contains("abbad", ignoreCase = true) ||
+            ref.authorAr.contains("العباد") -> 1
+        else -> 2
     }
 
     private fun extractAyahKeys(raw: Any?): List<String> {
@@ -263,8 +300,6 @@ object MutashabihatEngine {
 
         val verses = ArrayList<VerseEntry>(order.size)
         val byKey = HashMap<String, Int>(order.size * 2)
-        val trigramMap = HashMap<String, ArrayList<Int>>()
-        val bigramMap = HashMap<String, ArrayList<Int>>()
         for (key in order) {
             val ws = wordsByKey[key] ?: continue
             val tokens = ws.map { w ->
@@ -283,27 +318,9 @@ object MutashabihatEngine {
             val idx = verses.size
             verses.add(entry)
             byKey[key] = idx
-            if (tokens.size >= 2) {
-                val seenBi = HashSet<String>()
-                for (i in 0..tokens.size - 2) {
-                    val bg = tokens[i] + " " + tokens[i + 1]
-                    if (seenBi.add(bg)) bigramMap.getOrPut(bg) { ArrayList() }.add(idx)
-                }
-            }
-            if (tokens.size >= 3) {
-                val seenTri = HashSet<String>()
-                for (i in 0..tokens.size - 3) {
-                    val tg = tokens[i] + " " + tokens[i + 1] + " " + tokens[i + 2]
-                    if (seenTri.add(tg)) trigramMap.getOrPut(tg) { ArrayList() }.add(idx)
-                }
-            }
         }
-        val trigrams = HashMap<String, IntArray>(trigramMap.size * 2)
-        for ((g, l) in trigramMap) trigrams[g] = l.toIntArray()
-        val bigrams = HashMap<String, IntArray>(bigramMap.size * 2)
-        for ((g, l) in bigramMap) bigrams[g] = l.toIntArray()
 
-        val built = Index(verses, byKey, trigrams, bigrams)
+        val built = Index(verses, byKey)
         index = built
         return built
     }
@@ -318,9 +335,7 @@ object MutashabihatEngine {
         val mapped = StrokeVerseMapper.map(page, stroke) ?: return null
         if (mapped.words.isEmpty()) return null
 
-        // Jika satu baris mushaf berisi lebih dari 1 ayat dan ujung kuas tidak sengaja menyenggol
-        // 1 kata milik ayat tetangga (misal 4 kata di ayat A dan cuma 1 kata di ayat B),
-        // saring agar fokus pada ayat utama yang benar-benar dicoret!
+        // Saring jika ujung kuas tidak sengaja menyenggol 1 kata milik ayat tetangga
         val countByVerse = mapped.words.groupingBy { it.verseKey }.eachCount()
         val dominantCount = countByVerse.values.maxOrNull() ?: 1
         val filteredWords = if (countByVerse.size > 1 && dominantCount >= 2) {
@@ -337,7 +352,7 @@ object MutashabihatEngine {
         var qTokens = qWords.map { normalizedOrSelf(it) }
         var wholeVerse = false
 
-        // Hanya jika pengguna hanya mengetuk 1 kata tunggal (< 2 kata), perluas ke seluruh ayat yang diketuk
+        // Jika pengguna hanya mengetuk 1 kata tunggal (< 2 kata), perluas ke seluruh ayat yang diketuk
         if (qTokens.size < 2) {
             val ws = ArrayList<String>()
             for (k in selectedKeys) idx.byKey[k]?.let { ws.addAll(idx.verses[it].words) }
@@ -348,115 +363,95 @@ object MutashabihatEngine {
             }
         }
 
-        val m = qTokens.size
-        val minRequiredMatch = min(2, m)
+        val qTokenSet = qTokens.toSet()
         val selfSet = selectedKeys.toSet()
+        val minRequiredMatch = min(2, qTokens.size)
 
-        // 1. Cek pasangan dari Rujukan Kitab Huffaz (Waqar144 / Qari Idrees Al-Asim)
-        //    dan kitab klasik al-Kisa'i (mutashabiha_kisai.json), digabung tanpa duplikasi:
+        // Kumpulkan pasangan HANYA dari Rujukan Huffaz (mutashabiha_data.json)
+        // dan seluruh file kitab (mutashabiha_*.json), digabung tanpa duplikasi.
         val curated = ensureCuratedMap(context)
-        val kisai = ensureKisaiMap(context)
-        val curatedTargetKeys = LinkedHashSet<String>()
-        val kisaiRefsByTarget = HashMap<String, MutableList<KisaiReference>>()
+        val books = ensureBooksMap(context)
+        val huffazTargetKeys = HashSet<String>()
+        val allTargetKeys = LinkedHashSet<String>()
+        val bookRefsByTarget = HashMap<String, MutableList<BookReference>>()
+
         for (sk in selectedKeys) {
-            curated[sk]?.let { curatedTargetKeys.addAll(it) }
-            kisai[sk]?.forEach { (tk, refs) ->
-                curatedTargetKeys.add(tk)
-                val dest = kisaiRefsByTarget.getOrPut(tk) { ArrayList() }
+            curated[sk]?.forEach { tk ->
+                huffazTargetKeys.add(tk)
+                allTargetKeys.add(tk)
+            }
+            books[sk]?.forEach { (tk, refs) ->
+                allTargetKeys.add(tk)
+                val dest = bookRefsByTarget.getOrPut(tk) { ArrayList() }
                 for (r in refs) {
-                    if (dest.none { it.page == r.page && it.explanationAr == r.explanationAr }) {
+                    if (dest.none {
+                            it.bookId == r.bookId &&
+                                it.page == r.page &&
+                                it.explanationAr == r.explanationAr
+                        }
+                    ) {
                         dest.add(r)
                     }
                 }
             }
         }
-        curatedTargetKeys.removeAll(selfSet)
+        allTargetKeys.removeAll(selfSet)
 
         val matches = ArrayList<Match>()
-        val addedKeys = HashSet<String>()
-
-        for (targetKey in curatedTargetKeys) {
+        for (targetKey in allTargetKeys) {
             val vi = idx.byKey[targetKey] ?: continue
             val v = idx.verses[vi]
-            val kisaiRefs = kisaiRefsByTarget[targetKey].orEmpty()
-            val matchedIdx = lcsMatchedIndices(qTokens, v.tokens)
-            // Jika pengguna mencoret bagian ayat tertentu (bukan seluruh ayat),
-            // pastikan rujukan Huffaz tersebut memang mengandung kata yang dicoret!
-            val reqMatch = if (kisaiRefs.isNotEmpty()) 1 else minRequiredMatch
-            if (!wholeVerse && matchedIdx.size < reqMatch) continue
-            if (matchedIdx.isEmpty()) continue
+            val isHuffaz = targetKey in huffazTargetKeys
+            val refs = bookRefsByTarget[targetKey]
+                ?.sortedWith(compareBy<BookReference>({ bookSortRank(it) }, { it.assetFile }, { it.page }))
+                .orEmpty()
 
-            val denom = min(qTokens.size, v.tokens.size).coerceAtLeast(1)
-            val lcsScore = (matchedIdx.size.toFloat() / denom).coerceIn(0.50f, 0.99f)
+            // LCS hanya untuk bantu baca (sorotan kata yang sama) & relevansi frasa yang distabilo
+            val matchedIdx = lcsMatchedIndices(qTokens, v.tokens)
+            val phraseRelevant = refs.any { ref -> phraseOverlapsQuery(ref.phraseAr, qTokenSet) }
+
+            if (!wholeVerse) {
+                val keep = if (refs.isNotEmpty()) {
+                    matchedIdx.isNotEmpty() || phraseRelevant
+                } else {
+                    matchedIdx.size >= minRequiredMatch
+                }
+                if (!keep) continue
+            }
+
             matches.add(
                 Match(
                     verse = v,
-                    score = lcsScore,
-                    isCuratedHuffaz = true,
+                    isCuratedHuffaz = isHuffaz,
                     words = v.words.mapIndexed { i, w -> CandidateWord(w, i in matchedIdx) },
-                    kisaiReferences = kisaiRefs
-                )
-            )
-            addedKeys.add(v.key)
-        }
-        matches.sortByDescending { it.score }
-
-        // 2. Pencocokan frasa (3-gram & 2-gram) + LCS atas seluruh 6.236 ayat Al-Qur'an
-        //    dengan ambang batas ketat >= 50% (MIN_MATH_SIMILARITY)
-        val candidates = HashMap<Int, Int>()
-        if (m >= 3) {
-            val seenTri = HashSet<String>()
-            for (i in 0..m - 3) {
-                val tg = qTokens[i] + " " + qTokens[i + 1] + " " + qTokens[i + 2]
-                if (!seenTri.add(tg)) continue
-                idx.trigrams[tg]?.forEach { v -> candidates[v] = (candidates[v] ?: 0) + 3 }
-            }
-        }
-        if (m >= 2) {
-            val seenBi = HashSet<String>()
-            for (i in 0..m - 2) {
-                val bg = qTokens[i] + " " + qTokens[i + 1]
-                if (!seenBi.add(bg)) continue
-                idx.bigrams[bg]?.forEach { v -> candidates[v] = (candidates[v] ?: 0) + 1 }
-            }
-        }
-
-        val ranked = candidates.entries
-            .filter { idx.verses[it.key].key !in selfSet && idx.verses[it.key].key !in addedKeys }
-            .sortedByDescending { it.value }
-            .take(80)
-
-        val algorithmicMatches = ArrayList<Match>()
-        for ((vi, _) in ranked) {
-            val v = idx.verses[vi]
-            val matchedIdx = lcsMatchedIndices(qTokens, v.tokens)
-            val lcs = matchedIdx.size
-            if (lcs < minRequiredMatch) continue
-            val ratio = lcs.toFloat() / m.coerceAtLeast(1)
-            if (ratio < MIN_MATH_SIMILARITY) continue
-            if (m >= 4 && lcs < 2) continue
-            algorithmicMatches.add(
-                Match(
-                    verse = v,
-                    score = ratio.coerceIn(MIN_MATH_SIMILARITY, 1.0f),
-                    isCuratedHuffaz = false,
-                    words = v.words.mapIndexed { i, w -> CandidateWord(w, i in matchedIdx) }
+                    bookReferences = refs
                 )
             )
         }
-        algorithmicMatches.sortWith(
-            compareByDescending<Match> { it.words.count { w -> w.matched } }
-                .thenByDescending { it.score }
+
+        // Urutkan hasil: jumlah kata cocok terbanyak -> jumlah sumber terbanyak -> urutan mushaf
+        matches.sortWith(
+            compareByDescending<Match> { m -> m.words.count { it.matched } }
+                .thenByDescending { m -> (if (m.isCuratedHuffaz) 1 else 0) + m.bookReferences.size }
+                .thenBy { it.verse.surah }
+                .thenBy { it.verse.ayah }
         )
-        matches.addAll(algorithmicMatches)
 
         return Result(
             queryKeys = selectedKeys,
             queryWords = qWords,
             lines = mapped.lines,
             usedWholeVerse = wholeVerse,
-            matches = matches.take(15)
+            matches = matches
         )
+    }
+
+    private fun phraseOverlapsQuery(phraseAr: String, qTokenSet: Set<String>): Boolean {
+        if (phraseAr.isBlank() || qTokenSet.isEmpty()) return false
+        val tokens = ArabicText.normalize(phraseAr)
+            .split(Regex("[^\\u0621-\\u064A]+"))
+            .filter { it.length >= 2 }
+        return tokens.any { it in qTokenSet }
     }
 
     private fun normalizedOrSelf(w: String): String {

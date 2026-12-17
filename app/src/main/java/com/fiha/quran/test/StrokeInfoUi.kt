@@ -104,9 +104,8 @@ object StrokeNoteStore {
 /**
  * Popup "Ayat Mirip (Mutasyabihat)":
  * - Menampilkan lafaz ayat yang distabilo dengan font khusus Mushaf (Amiri Quran).
- * - Menampilkan daftar ayat lain di Al-Qur'an yang memiliki kemiripan lafaz/frasa (≥ 50%).
- * - Kata-kata yang SAMA / MIRIP dengan yang distabilo justru disorot warna MERAH TEBAL mencolok
- *   agar mata langsung menangkap bagian yang mirip dalam sekejap.
+ * - Menampilkan pasangan ayat mutasyabihat yang tercatat di Rujukan Huffaz dan kitab-kitab rujukan.
+ * - Kata-kata yang sama antarayat disorot merah tebal sebagai bantu baca.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -327,120 +326,190 @@ private fun ReadyContent(
 
     if (result.matches.isEmpty()) {
         Text(
-            text = "Tidak ditemukan ayat lain dengan kemiripan frasa ≥ 50%.",
+            text = "Tidak ada pasangan mutasyabihat yang tercatat untuk ayat ini.",
             fontSize = 14.sp,
             color = QuranColors.TextSecondary,
             modifier = Modifier.padding(top = 6.dp)
         )
     } else {
         Text(
-            text = "Kata berwarna MERAH = bagian lafaz yang SAMA/MIRIP dengan yang Anda stabilo (kemiripan ≥ 50%). Ketuk ayat untuk membuka halamannya.",
+            text = "Kata berwarna MERAH = bagian lafaz yang sama sebagai bantu baca. Ketuk ayat untuk membuka halamannya.",
             fontSize = 12.sp,
             color = QuranColors.TextSecondary,
             modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
         )
         result.matches.forEach { match ->
-            // JUSTU KATA YANG COCOK (w.matched == true) YANG DISOROT MERAH MENCOLOK!
-            val annotated = buildAnnotatedString {
-                match.words.forEachIndexed { i, w ->
-                    if (i > 0) append(" ")
-                    if (w.matched) {
-                        withStyle(
-                            SpanStyle(
-                                color = if (QuranColors.isDark) Color(0xFFFF8A80) else Color(0xFFD32F2F),
-                                background = if (QuranColors.isDark) Color(0xFF3E3516) else Color(0xFFFFF59D),
-                                fontWeight = FontWeight.Bold
-                            )
-                        ) {
-                            append(w.text)
-                        }
-                    } else {
-                        withStyle(
-                            SpanStyle(
-                                color = QuranColors.TextPrimary
-                            )
-                        ) {
-                            append(w.text)
-                        }
-                    }
+            MatchCard(
+                match = match,
+                onOpenPage = onOpenPage
+            )
+        }
+    }
+}
+
+private sealed interface DisplaySource {
+    data object Huffaz : DisplaySource
+    data class Book(val ref: MutashabihatEngine.BookReference) : DisplaySource
+}
+
+@Composable
+private fun MatchCard(
+    match: MutashabihatEngine.Match,
+    onOpenPage: (Int) -> Unit
+) {
+    val sources = remember(match.verse.key, match.isCuratedHuffaz, match.bookReferences) {
+        buildList {
+            if (match.isCuratedHuffaz) add(DisplaySource.Huffaz)
+            match.bookReferences.forEach { add(DisplaySource.Book(it)) }
+        }
+    }
+    var expanded by remember(match.verse.key) { mutableStateOf(false) }
+
+    val annotated = buildAnnotatedString {
+        match.words.forEachIndexed { i, w ->
+            if (i > 0) append(" ")
+            if (w.matched) {
+                withStyle(
+                    SpanStyle(
+                        color = if (QuranColors.isDark) Color(0xFFFF8A80) else Color(0xFFD32F2F),
+                        background = if (QuranColors.isDark) Color(0xFF3E3516) else Color(0xFFFFF59D),
+                        fontWeight = FontWeight.Bold
+                    )
+                ) {
+                    append(w.text)
+                }
+            } else {
+                withStyle(
+                    SpanStyle(
+                        color = QuranColors.TextPrimary
+                    )
+                ) {
+                    append(w.text)
                 }
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp)
-                    .background(QuranColors.CardSubtle, RoundedCornerShape(10.dp))
-                    .clickable { onOpenPage(match.verse.page) }
-                    .padding(12.dp)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .background(QuranColors.CardSubtle, RoundedCornerShape(10.dp))
+            .padding(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenPage(match.verse.page) }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = verseLabel(match.verse.key),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = QuranColors.PrimaryAccent
-                    )
-                    Text(
-                        text = if (match.isCuratedHuffaz) {
-                            "📚 Rujukan Huffaz  •  Hal. ${match.verse.page}"
-                        } else {
-                            "Hal. ${match.verse.page}  •  Kemiripan ${(match.score * 100).toInt()}%"
-                        },
-                        fontSize = 11.5.sp,
-                        fontWeight = if (match.isCuratedHuffaz) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (match.isCuratedHuffaz) Color(0xFF2E7D32) else QuranColors.TextSecondary
-                    )
+                Text(
+                    text = verseLabel(match.verse.key),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = QuranColors.PrimaryAccent
+                )
+                Text(
+                    text = "Hal. ${match.verse.page}  •  ${sources.size} sumber",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                )
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Text(
+                    text = annotated,
+                    fontFamily = MushafArabicFontFamily,
+                    fontSize = 22.sp,
+                    lineHeight = 42.sp,
+                    color = QuranColors.TextPrimary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                )
+            }
+        }
+
+        if (sources.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            SourceBlock(sources.first())
+
+            val extraCount = sources.size - 1
+            if (extraCount > 0) {
+                if (expanded) {
+                    sources.drop(1).forEach { src ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        SourceBlock(src)
+                    }
                 }
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Text(
-                        text = annotated,
-                        fontFamily = MushafArabicFontFamily,
-                        fontSize = 22.sp,
-                        lineHeight = 42.sp,
-                        color = QuranColors.TextPrimary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                    )
-                }
-                if (match.kisaiReferences.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    match.kisaiReferences.forEachIndexed { refIdx, ref ->
-                        if (refIdx > 0) Spacer(modifier = Modifier.height(6.dp))
-                        Column(
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (expanded) {
+                        "▾ Sembunyikan $extraCount sumber lain"
+                    } else {
+                        "▸ $extraCount sumber lain"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = QuranColors.PrimaryAccent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (QuranColors.isDark) Color(0xFF242424) else Color(0xFFF1F5F2),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { expanded = !expanded }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceBlock(source: DisplaySource) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9),
+                RoundedCornerShape(8.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        when (source) {
+            DisplaySource.Huffaz -> {
+                Text(
+                    text = "📚 Rujukan Huffaz — Qari Idrees Al-Asim (Waqar144)",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                )
+            }
+            is DisplaySource.Book -> {
+                val ref = source.ref
+                Text(
+                    text = "Sumber: ${ref.bookAr} — ${ref.authorAr}, hlm. ${ref.page}",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                )
+                if (ref.explanationAr.isNotBlank()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text(
+                            text = ref.explanationAr,
+                            fontFamily = MushafArabicFontFamily,
+                            fontSize = 16.sp,
+                            lineHeight = 28.sp,
+                            color = QuranColors.TextPrimary,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(
-                                    if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9),
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = "Sumber: ${ref.bookAr} — ${ref.authorAr}, hlm. ${ref.page}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-                            )
-                            if (ref.explanationAr.isNotBlank()) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                                    Text(
-                                        text = ref.explanationAr,
-                                        fontFamily = MushafArabicFontFamily,
-                                        fontSize = 16.sp,
-                                        lineHeight = 28.sp,
-                                        color = QuranColors.TextPrimary,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 4.dp)
-                                    )
-                                }
-                            }
-                        }
+                                .padding(top = 4.dp)
+                        )
                     }
                 }
             }
