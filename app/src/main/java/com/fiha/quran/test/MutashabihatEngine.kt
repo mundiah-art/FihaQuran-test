@@ -58,7 +58,11 @@ object MutashabihatEngine {
         val page: Int,
         val phraseAr: String,
         val explanationAr: String
-    )
+    ) {
+        val isBaitManzuma: Boolean
+            get() = assetFile.contains("hidayatulmurtab", ignoreCase = true) ||
+                bookAr.contains("هداية المرتاب")
+    }
 
     class Match(
         val verse: VerseEntry,
@@ -248,13 +252,27 @@ object MutashabihatEngine {
         }
     }
 
-    /** Urutan kitab: al-Kisa'i -> al-Abbad -> kitab lainnya (alfabetis). */
-    private fun bookSortRank(ref: BookReference): Int = when {
-        ref.assetFile.contains("kisai", ignoreCase = true) ||
-            ref.authorAr.contains("الكسائي") -> 0
-        ref.assetFile.contains("abbad", ignoreCase = true) ||
-            ref.authorAr.contains("العباد") -> 1
-        else -> 2
+    /**
+     * Urutan prioritas kitab di dalam kartu:
+     * al-Abbad -> al-Kisa'i -> Hidayatul Murtab -> Fathurrahman -> Durratut Tanzil ->
+     * Milak at-Ta'wil -> Kasyful Ma'ani -> al-Kirmani -> al-Buhairi -> kitab lain (alfabetis).
+     */
+    private val bookPriorityKeys = listOf(
+        "abbad",
+        "kisai",
+        "hidayatulmurtab",
+        "fathurrahman",
+        "durratuttanzil",
+        "milak",
+        "kasyfulmaani",
+        "kirmani",
+        "buhairi"
+    )
+
+    private fun bookSortRank(ref: BookReference): Int {
+        val lower = ref.assetFile.lowercase()
+        val idx = bookPriorityKeys.indexOfFirst { lower.contains(it) }
+        return if (idx >= 0) idx else bookPriorityKeys.size
     }
 
     private fun extractAyahKeys(raw: Any?): List<String> {
@@ -429,10 +447,10 @@ object MutashabihatEngine {
             )
         }
 
-        // Urutkan hasil: jumlah kata cocok terbanyak -> jumlah sumber terbanyak -> urutan mushaf
+        // Urutkan kartu hasil: pasangan yang dicatat paling banyak kitab tampil paling atas;
+        // bila sama, urut surah:ayat pasangan.
         matches.sortWith(
-            compareByDescending<Match> { m -> m.words.count { it.matched } }
-                .thenByDescending { m -> (if (m.isCuratedHuffaz) 1 else 0) + m.bookReferences.size }
+            compareByDescending<Match> { m -> m.bookReferences.map { it.assetFile }.distinct().size }
                 .thenBy { it.verse.surah }
                 .thenBy { it.verse.ayah }
         )

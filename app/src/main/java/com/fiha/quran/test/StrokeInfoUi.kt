@@ -43,6 +43,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -347,9 +348,46 @@ private fun ReadyContent(
     }
 }
 
-private sealed interface DisplaySource {
-    data object Huffaz : DisplaySource
-    data class Book(val ref: MutashabihatEngine.BookReference) : DisplaySource
+private data class GroupedBookSource(
+    val assetFile: String,
+    val bookAr: String,
+    val authorAr: String,
+    val isBaitManzuma: Boolean,
+    val pagesLabel: String,
+    val explanationAr: String
+)
+
+private fun groupBookSources(refs: List<MutashabihatEngine.BookReference>): List<GroupedBookSource> {
+    if (refs.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, MutableList<MutashabihatEngine.BookReference>>()
+    for (r in refs) {
+        val key = r.assetFile.ifBlank { r.bookId.ifBlank { r.bookAr } }
+        grouped.getOrPut(key) { ArrayList() }.add(r)
+    }
+    return grouped.values.map { list ->
+        val first = list.first()
+        val pages = list.map { it.page }.filter { it > 0 }.distinct()
+        val pagesLabel = if (pages.isEmpty()) "" else "hlm. ${pages.joinToString(", ")}"
+        val combinedExp = list.map { it.explanationAr.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n\n")
+        GroupedBookSource(
+            assetFile = first.assetFile,
+            bookAr = first.bookAr,
+            authorAr = first.authorAr,
+            isBaitManzuma = list.any { it.isBaitManzuma },
+            pagesLabel = pagesLabel,
+            explanationAr = combinedExp
+        )
+    }
+}
+
+private fun formatSourceLine(src: GroupedBookSource, actionLabel: String? = null): String {
+    val title = "${src.bookAr} — ${src.authorAr}"
+    val withPage = if (src.pagesLabel.isNotBlank()) "$title, ${src.pagesLabel}" else title
+    val withTag = if (src.isBaitManzuma) "$withPage · bait manzuma" else withPage
+    return if (actionLabel != null) "$withTag · $actionLabel" else withTag
 }
 
 @Composable
@@ -357,13 +395,9 @@ private fun MatchCard(
     match: MutashabihatEngine.Match,
     onOpenPage: (Int) -> Unit
 ) {
-    val sources = remember(match.verse.key, match.isCuratedHuffaz, match.bookReferences) {
-        buildList {
-            if (match.isCuratedHuffaz) add(DisplaySource.Huffaz)
-            match.bookReferences.forEach { add(DisplaySource.Book(it)) }
-        }
-    }
-    var expanded by remember(match.verse.key) { mutableStateOf(false) }
+    var firstExpanded by remember(match.verse.key) { mutableStateOf(false) }
+    var firstHasOverflow by remember(match.verse.key) { mutableStateOf(false) }
+    var expandedOtherIndices by remember(match.verse.key) { mutableStateOf(emptySet<Int>()) }
 
     val annotated = buildAnnotatedString {
         match.words.forEachIndexed { i, w ->
@@ -390,6 +424,10 @@ private fun MatchCard(
         }
     }
 
+    val accentGreen = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val sourceBg = if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9)
+    val collapsedRowBg = if (QuranColors.isDark) Color(0xFF242424) else Color(0xFFF1F5F2)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -414,10 +452,23 @@ private fun MatchCard(
                     color = QuranColors.PrimaryAccent
                 )
                 Text(
-                    text = "Hal. ${match.verse.page}  •  ${sources.size} sumber",
+                    text = "Hal. ${match.verse.page}",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                    color = QuranColors.TextSecondary
+                )
+            }
+            if (match.isCuratedHuffaz) {
+                Text(
+                    text = if (match.bookReferences.isNotEmpty()) {
+                        "Juga di Rujukan Huffaz"
+                    } else {
+                        "Rujukan Huffaz"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = accentGreen,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -434,82 +485,99 @@ private fun MatchCard(
             }
         }
 
-        if (sources.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            SourceBlock(sources.first())
-
-            val extraCount = sources.size - 1
-            if (extraCount > 0) {
-                if (expanded) {
-                    sources.drop(1).forEach { src ->
-                        Spacer(modifier = Modifier.height(6.dp))
-                        SourceBlock(src)
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = if (expanded) {
-                        "▾ Sembunyikan $extraCount sumber lain"
-                    } else {
-                        "▸ $extraCount sumber lain"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = QuranColors.PrimaryAccent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (QuranColors.isDark) Color(0xFF242424) else Color(0xFFF1F5F2),
-                            RoundedCornerShape(6.dp)
-                        )
-                        .clickable { expanded = !expanded }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
+        val groupedSources = remember(match.verse.key, match.bookReferences) {
+            groupBookSources(match.bookReferences)
         }
-    }
-}
+        if (groupedSources.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
 
-@Composable
-private fun SourceBlock(source: DisplaySource) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (QuranColors.isDark) Color(0xFF1F2A24) else Color(0xFFE8F5E9),
-                RoundedCornerShape(8.dp)
-            )
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-    ) {
-        when (source) {
-            DisplaySource.Huffaz -> {
+            // Sumber pertama: terbuka default sebagai pratinjau maksimal 4 baris
+            val firstSrc = groupedSources.first()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(sourceBg, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
                 Text(
-                    text = "📚 Rujukan Huffaz — Qari Idrees Al-Asim (Waqar144)",
+                    text = formatSourceLine(firstSrc),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                    color = accentGreen
                 )
-            }
-            is DisplaySource.Book -> {
-                val ref = source.ref
-                Text(
-                    text = "Sumber: ${ref.bookAr} — ${ref.authorAr}, hlm. ${ref.page}",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (QuranColors.isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
-                )
-                if (ref.explanationAr.isNotBlank()) {
+                if (firstSrc.explanationAr.isNotBlank()) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                         Text(
-                            text = ref.explanationAr,
+                            text = firstSrc.explanationAr,
                             fontFamily = MushafArabicFontFamily,
                             fontSize = 16.sp,
                             lineHeight = 28.sp,
                             color = QuranColors.TextPrimary,
+                            maxLines = if (firstExpanded) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layoutResult ->
+                                if (!firstExpanded) {
+                                    firstHasOverflow = layoutResult.hasVisualOverflow
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp)
                         )
+                    }
+                    if (firstHasOverflow || firstExpanded) {
+                        Text(
+                            text = if (firstExpanded) "Tutup" else "Baca selengkapnya",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = QuranColors.PrimaryAccent,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .clickable { firstExpanded = !firstExpanded }
+                        )
+                    }
+                }
+            }
+
+            // Sumber berikutnya: masing-masing satu baris kecil independen per kitab dengan nama kitab + halaman
+            groupedSources.drop(1).forEachIndexed { idx, src ->
+                val isOpen = idx in expandedOtherIndices
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isOpen) sourceBg else collapsedRowBg, RoundedCornerShape(8.dp))
+                        .clickable {
+                            expandedOtherIndices = if (isOpen) {
+                                expandedOtherIndices - idx
+                            } else {
+                                expandedOtherIndices + idx
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = formatSourceLine(
+                            src = src,
+                            actionLabel = if (isOpen) "Tutup" else "Baca selengkapnya"
+                        ),
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isOpen) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isOpen) accentGreen else QuranColors.TextPrimary
+                    )
+                    if (isOpen && src.explanationAr.isNotBlank()) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            Text(
+                                text = src.explanationAr,
+                                fontFamily = MushafArabicFontFamily,
+                                fontSize = 16.sp,
+                                lineHeight = 28.sp,
+                                color = QuranColors.TextPrimary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp)
+                            )
+                        }
                     }
                 }
             }
