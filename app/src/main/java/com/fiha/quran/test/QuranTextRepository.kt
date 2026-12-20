@@ -42,6 +42,8 @@ object QuranTextRepository {
 
     private val pageCache = LruCache<Int, List<Word>>(64)
     private val pageFileRegex = Regex("^page(\\d{3})\\.json$")
+    @Volatile
+    private var cachedComplete: Boolean? = null
 
     private fun hasPage(page: Int): Boolean {
         val f = pageFile(page)
@@ -59,18 +61,29 @@ object QuranTextRepository {
             val p = m.groupValues[1].toIntOrNull() ?: continue
             if (p in 1..QuranData.TOTAL_PAGES) count++
         }
+        if (count == QuranData.TOTAL_PAGES) cachedComplete = true
         return count
     }
 
-    fun isComplete(): Boolean = availableCount() == QuranData.TOTAL_PAGES
+    fun isComplete(): Boolean {
+        cachedComplete?.let { return it }
+        val complete = availableCount() == QuranData.TOTAL_PAGES
+        cachedComplete = complete
+        return complete
+    }
 
     @Synchronized
     fun clearCache() {
         pageCache.evictAll()
+        cachedComplete = null
     }
 
-    @Synchronized
-    fun pageWords(page: Int): List<Word>? {
+    /**
+     * Membaca kata halaman langsung dari disk tanpa memodifikasi [pageCache].
+     * Dipakai oleh `MutashabihatEngine.ensureIndex()` agar pemindaian 604 halaman
+     * tidak meng-evict halaman yang sedang aktif di reader.
+     */
+    fun pageWordsUncached(page: Int): List<Word>? {
         pageCache.get(page)?.let { return it }
         if (!hasPage(page)) return null
         return try {
@@ -89,12 +102,20 @@ object QuranTextRepository {
                     )
                 )
             }
-            pageCache.put(page, list)
             list
         } catch (_: Throwable) {
             pageFile(page).delete()
+            cachedComplete = null
             null
         }
+    }
+
+    @Synchronized
+    fun pageWords(page: Int): List<Word>? {
+        pageCache.get(page)?.let { return it }
+        val list = pageWordsUncached(page) ?: return null
+        pageCache.put(page, list)
+        return list
     }
 
     /**

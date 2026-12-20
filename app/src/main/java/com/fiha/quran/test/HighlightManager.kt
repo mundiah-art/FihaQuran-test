@@ -290,7 +290,12 @@ object HighlightManager {
                 obj.put("pts", ptsArr)
                 arr.put(obj)
             }
-            f.writeText(arr.toString())
+            val tmp = java.io.File(dir, f.name + ".tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) {
+                f.delete()
+                tmp.renameTo(f)
+            }
         } catch (_: Throwable) {
         }
     }

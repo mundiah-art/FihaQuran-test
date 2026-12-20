@@ -236,6 +236,7 @@ object QpcV2PageRenderer {
             BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
+                inMutable = true
             }
         ) ?: return@withContext null
 
